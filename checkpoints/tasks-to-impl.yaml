@@ -1,0 +1,45 @@
+metadata:
+  generated: "2026-12-09"
+  source_tasks: "doc/spec/M0-python-application-skeleton.md"
+  last_updated: "2026-12-09"
+
+summary:
+  total_tasks: 5
+  completed_tasks: 5
+  in_progress_tasks: 0
+  pending_tasks: 0
+  completion_percentage: 100.0
+
+tasks:
+  - task_id: "M0.1"
+    description: "Package and executable startup shell"
+    status: "completed"
+  - task_id: "M0.2"
+    description: "Pydantic configuration and TOML loading"
+    status: "completed"
+  - task_id: "M0.3"
+    description: "Typed events and in-process EventBus"
+    status: "completed"
+  - task_id: "M0.4"
+    description: "Logging and integrated startup"
+    status: "completed"
+  - task_id: "M0.5"
+    description: "Clean-checkout verification and handover"
+    status: "completed"
+
+pending_tasks: []
+untracked_changes: []
+traceability_chain:
+  - chain_id: "TRACE-M0"
+    requirement: "M0"
+    plan_phase: "M0 Skeleton"
+    plan_item: "Increments 0.1-0.5"
+    tasks: ["M0.1", "M0.2", "M0.3", "M0.4", "M0.5"]
+    files: ["pyproject.toml", "config.toml", "src/copilot", "tests"]
+    status: "complete"
+
+validation:
+  passed: true
+  errors: []
+  warnings: []
+  blocking_issues: []

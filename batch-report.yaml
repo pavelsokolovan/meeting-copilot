@@ -1,0 +1,73 @@
+batch_id: "M0"
+completed_tasks: ["M0.1", "M0.2", "M0.3", "M0.4", "M0.5"]
+blocked_tasks: []
+files_changed:
+  M0.1:
+    - file: "pyproject.toml"
+      change_type: "modified"
+      description: "Configured package metadata, Pydantic dependency, and Python 3.11+ support"
+    - file: "src/copilot"
+      change_type: "created"
+      description: "Created the application package and executable entry point"
+  M0.2:
+    - file: "src/copilot/config.py"
+      change_type: "created"
+      description: "Added Pydantic models and TOML loading"
+    - file: "config.toml"
+      change_type: "created"
+      description: "Added default application configuration"
+  M0.3:
+    - file: "src/copilot/events.py"
+      change_type: "created"
+      description: "Added typed event dataclasses"
+    - file: "src/copilot/event_bus.py"
+      change_type: "created"
+      description: "Added thread-safe synchronous EventBus"
+  M0.4:
+    - file: "src/copilot/logging_utils.py"
+      change_type: "created"
+      description: "Added console and rotating file logging"
+    - file: "src/copilot/core.py"
+      change_type: "modified"
+      description: "Integrated configuration, logging, and EventBus startup"
+  M0.5:
+    - file: "README.md"
+      change_type: "modified"
+      description: "Documented setup using the installed Python environment"
+    - file: ".gitignore"
+      change_type: "modified"
+      description: "Excluded environments, secrets, logs, caches, and local data"
+upstream_artifacts_consumed:
+  M0:
+    - artifact: "doc/spec/M0-python-application-skeleton.md"
+      used_for: "M0.1 through M0.5 implementation and acceptance criteria"
+evidence_mapping:
+  M0:
+    - upstream: "doc/spec/M0-python-application-skeleton.md#5.2"
+      output: "src/copilot/config.py"
+      evidence: "14 pytest tests verify valid, invalid, missing, and unknown-key configuration behavior"
+    - upstream: "doc/spec/M0-python-application-skeleton.md#5.3"
+      output: "src/copilot/events.py"
+      evidence: "Dataclass construction tests"
+    - upstream: "doc/spec/M0-python-application-skeleton.md#5.4"
+      output: "src/copilot/event_bus.py"
+      evidence: "Subscribe, unsubscribe, publish, and subscriber-failure tests"
+    - upstream: "doc/spec/M0-python-application-skeleton.md#5.5"
+      output: "src/copilot/logging_utils.py"
+      evidence: "Repeated setup test and startup log-file creation"
+traceability:
+  - requirement: "M0.1-M0.5"
+    plan_item: "Increments 0.1 through 0.5"
+    task: "M0"
+    files: ["pyproject.toml", "src/copilot", "config.toml", "tests"]
+    status: "completed"
+protocol_violation: false
+errors: []
+warnings: []
+test_results:
+  M0:
+    command: "python -m pytest -q"
+    passed: 15
+    failed: 0
+    skipped: 0
+    failures: []

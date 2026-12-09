@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Meeting Copilot local data and logs
+.env
+.venv/
+venv/
+logs/
+*.log
+local/

@@ -1,0 +1,88 @@
+from pathlib import Path
+
+import pytest
+
+from copilot.config import ConfigError, load_config
+
+
+VALID_CONFIG = """
+[audio]
+output_device = "default"
+sample_rate = 16000
+
+[stt]
+backend = "auto"
+language = "pl"
+deepgram_model = "nova-3"
+deepgram_budget_minutes = 25000
+
+[stt.local]
+model = "small"
+compute_type = "int8"
+cpu_threads = 4
+vad_silence_ms = 700
+max_utterance_s = 15
+
+[detect]
+mode = "questions"
+merge_window_s = 1.5
+
+[llm]
+model = "claude-haiku-5-5"
+max_tokens = 300
+context_turns = 6
+mode = "sales"
+
+[ui]
+opacity = 0.9
+font_size = 16
+"""
+
+
+def write_config(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_valid_config_loads(tmp_path):
+    config = load_config(write_config(tmp_path, VALID_CONFIG))
+
+    assert config.audio.sample_rate == 16000
+    assert config.stt.language == "pl"
+    assert config.llm.mode == "sales"
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("language = \"pl\"", "language = \"de\""),
+        ("backend = \"auto\"", "backend = \"cloud\""),
+        ("mode = \"questions\"", "mode = \"everything\""),
+        ("opacity = 0.9", "opacity = 2"),
+        ("sample_rate = 16000", "sample_rate = -1"),
+    ],
+)
+def test_invalid_values_are_rejected(tmp_path, field, replacement):
+    text = VALID_CONFIG.replace(field, replacement)
+
+    with pytest.raises(ConfigError) as error:
+        load_config(write_config(tmp_path, text))
+
+    message = str(error.value)
+    assert "Invalid configuration" in message
+    assert "config.toml" in message
+
+
+def test_unknown_key_is_rejected(tmp_path):
+    text = VALID_CONFIG + "\n[unexpected]\nvalue = true\n"
+
+    with pytest.raises(ConfigError, match="unexpected"):
+        load_config(write_config(tmp_path, text))
+
+
+def test_missing_file_is_actionable(tmp_path):
+    path = tmp_path / "missing.toml"
+
+    with pytest.raises(ConfigError, match="Configuration file not found"):
+        load_config(path)

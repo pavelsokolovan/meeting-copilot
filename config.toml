@@ -1,0 +1,30 @@
+[audio]
+output_device = "default"
+sample_rate = 16000
+
+[stt]
+backend = "auto"
+language = "pl"
+deepgram_model = "nova-3"
+deepgram_budget_minutes = 25000
+
+[stt.local]
+model = "small"
+compute_type = "int8"
+cpu_threads = 4
+vad_silence_ms = 700
+max_utterance_s = 15
+
+[detect]
+mode = "questions"
+merge_window_s = 1.5
+
+[llm]
+model = "claude-haiku-5-5"
+max_tokens = 300
+context_turns = 6
+mode = "sales"
+
+[ui]
+opacity = 0.9
+font_size = 16

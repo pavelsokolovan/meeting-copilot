@@ -1,0 +1,52 @@
+"""Application startup foundation."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import __version__
+from .config import AppConfig, load_config
+from .event_bus import EventBus
+from .logging_utils import setup_logging
+
+
+@dataclass(frozen=True, slots=True)
+class ApplicationFoundation:
+    """Information produced by M0 startup initialization."""
+
+    application_name: str
+    version: str
+    config: AppConfig
+    event_bus: EventBus
+    log_path: Path
+    config_path: Path
+
+
+def initialize_application(
+    config_path: str | Path | None = None,
+    log_directory: str | Path | None = None,
+) -> ApplicationFoundation:
+    """Load configuration, configure logging, and create the core foundation."""
+    from .config import DEFAULT_CONFIG_PATH
+
+    selected_config_path = (
+        Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    )
+    config = load_config(selected_config_path)
+    log_path = setup_logging(log_directory)
+    event_bus = EventBus()
+    foundation = ApplicationFoundation(
+        application_name="Meeting Copilot",
+        version=__version__,
+        config=config,
+        event_bus=event_bus,
+        log_path=log_path,
+        config_path=selected_config_path,
+    )
+
+    import logging
+
+    logger = logging.getLogger("copilot")
+    logger.info("Meeting Copilot %s startup initialized", __version__)
+    logger.info("Configuration loaded and validated from %s", selected_config_path)
+    logger.info("Core foundation initialized with EventBus")
+    return foundation
