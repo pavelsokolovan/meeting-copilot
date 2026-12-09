@@ -19,6 +19,11 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
 ]
+audio = [
+    "numpy>=2.0",
+    "soxr>=1.0",
+    "PyAudioWPatch>=0.2.12.7; sys_platform == 'win32'",
+]
 
 [tool.setuptools.dynamic]
 version = { attr = "copilot.__version__" }

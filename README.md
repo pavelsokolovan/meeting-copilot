@@ -36,6 +36,49 @@ local rotating log file, creates the core foundation, and prints a startup
 banner. It then exits cleanly. It does not start a background loop, open a
 window, access a network, or require audio devices or API credentials.
 
+## M1 audio
+
+M1 adds device listing, WASAPI loopback capture, canonical WAV recording,
+and WAV replay. Audio dependencies are optional and normal M0 startup does
+not load or initialize them.
+
+Install from PowerShell on Windows:
+
+```powershell
+python -m pip install -e ".[dev,audio]"
+```
+
+List loopback devices:
+
+```powershell
+python tools/list_devices.py
+```
+
+Record the configured default or exact-named loopback output:
+
+```powershell
+python tools/record_loopback.py --seconds 15 --output .\recordings\sample.wav
+```
+
+Existing files are protected. Use `--overwrite` only when replacement is
+explicitly intended.
+
+Replay a canonical or supported PCM WAV through the audio-source contract:
+
+```powershell
+python tools/replay.py .\recordings\sample.wav
+python tools/replay.py .\recordings\sample.wav --fast
+```
+
+Replay defaults to real-time pacing. Recording output is mono, 16 kHz,
+16-bit uncompressed PCM. Capturing meeting audio may require participant
+consent and must comply with local law, meeting-platform rules, and
+organizational policy.
+
+The replay CLI validates frame flow and reports progress; it does not play
+audio through the speakers. Listen to the recording in a media player to
+verify audible playback.
+
 ## Configuration
 
 The default configuration file is `config.toml` in the directory where the
