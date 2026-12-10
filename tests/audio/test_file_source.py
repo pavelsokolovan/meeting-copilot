@@ -1,11 +1,14 @@
 import asyncio
-import struct
 import wave
 
 import pytest
 
 from copilot.audio.base import AUDIO_FRAME_BYTES
-from copilot.audio.file_source import WavFileSource, WavSourceError
+from copilot.audio.file_source import (
+    WavFileSource,
+    WavSourceError,
+    _pace_realtime_frame,
+)
 
 
 def write_pcm_wav(path, *, frames=b"\0\0" * 100, channels=1, rate=16_000, width=2):
@@ -105,3 +108,52 @@ async def test_lifecycle_requires_running_and_one_consumer(tmp_path):
         await anext(second)
 
     source.stop()
+
+
+@pytest.mark.asyncio
+async def test_fast_wav_replay_yields_to_other_tasks(tmp_path):
+    wav_path = tmp_path / "fast.wav"
+    write_pcm_wav(wav_path, frames=b"\0\0" * 16_000)
+    source = WavFileSource(wav_path, real_time=False)
+    progressed = 0
+    running = True
+
+    async def concurrent_task():
+        nonlocal progressed
+        while running:
+            progressed += 1
+            await asyncio.sleep(0)
+
+    task = asyncio.create_task(concurrent_task())
+    source.start()
+    try:
+        async for _ in source.frames():
+            pass
+    finally:
+        running = False
+        await task
+
+    assert progressed > 0
+
+
+@pytest.mark.asyncio
+async def test_realtime_pacing_uses_fixed_deadlines_after_oversleep(monkeypatch):
+    class ControlledClock:
+        current = 0.0
+
+        def time(self):
+            return self.current
+
+    clock = ControlledClock()
+    delays = []
+
+    async def oversleep(delay):
+        delays.append(delay)
+        clock.current += delay + 0.01
+
+    monkeypatch.setattr("copilot.audio.file_source.asyncio.sleep", oversleep)
+    for frame_number in range(1, 4):
+        await _pace_realtime_frame(clock, 0.0, frame_number)
+
+    assert delays == pytest.approx([0.02, 0.01, 0.01])
+    assert clock.current == pytest.approx(0.07)

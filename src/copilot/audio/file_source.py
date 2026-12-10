@@ -27,6 +27,11 @@ class _Lifecycle(Enum):
     STOPPED = auto()
 
 
+async def _pace_realtime_frame(loop, started_at: float, frame_number: int) -> None:
+    deadline = started_at + frame_number * AUDIO_FRAME_DURATION_MS / 1000.0
+    await asyncio.sleep(max(0.0, deadline - loop.time()))
+
+
 class WavFileSource:
     """Read canonical uncompressed PCM WAV files as audio frames.
 
@@ -129,7 +134,17 @@ class WavFileSource:
 
         self._frame_consuming = True
         loop = asyncio.get_running_loop()
-        last_frame_time = loop.time()
+        started_at = loop.time()
+        yielded_frames = 0
+
+        async def yield_control() -> None:
+            nonlocal yielded_frames
+            yielded_frames += 1
+            if self.real_time:
+                await _pace_realtime_frame(loop, started_at, yielded_frames)
+            elif yielded_frames % 50 == 0:
+                await asyncio.sleep(0)
+
         try:
             while self._lifecycle == _Lifecycle.RUNNING:
                 wav_file = self._wave
@@ -149,19 +164,12 @@ class WavFileSource:
                     if self._lifecycle != _Lifecycle.RUNNING:
                         break
                     yield frame
-
-                    if self.real_time:
-                        target = last_frame_time + (
-                            AUDIO_FRAME_DURATION_MS / 1000.0
-                        )
-                        delay = target - loop.time()
-                        if delay > 0:
-                            await asyncio.sleep(delay)
-                        last_frame_time = loop.time()
+                    await yield_control()
 
             if self._lifecycle == _Lifecycle.RUNNING:
                 for frame in self._converter.canonical_flush():
                     yield frame
+                    await yield_control()
         finally:
             self._frame_consuming = False
             if self._lifecycle == _Lifecycle.RUNNING:

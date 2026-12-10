@@ -21,6 +21,12 @@ class TranscriptPartial:
 
 @dataclass(frozen=True, slots=True)
 class TranscriptFinal:
+    """Final transcript timestamps are stream seconds from STT start.
+
+    They exclude VAD pre-roll and trailing silence; they are not wall-clock
+    timestamps.
+    """
+
     text: str
     lang: str
     t_start: float

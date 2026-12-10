@@ -12,6 +12,7 @@ class FakeStream:
         self.adapter = adapter
         self.closed = False
         self.stopped = False
+        self.active = True
 
     def start_stream(self):
         self.adapter.started = True
@@ -23,7 +24,7 @@ class FakeStream:
         self.closed = True
 
     def is_active(self):
-        return not self.stopped
+        return not self.stopped and self.active
 
 
 class FakePyAudio:
@@ -102,15 +103,36 @@ def test_queue_overflow_drops_oldest(device):
     source.stop()
 
 
-def test_callback_status_is_actionable(device):
+@pytest.mark.asyncio
+async def test_callback_status_flag_is_counted_without_stopping_capture(device):
     fake = FakePyAudio()
     source = LoopbackAudioSource(
         device,
         pyaudio_factory=lambda: (fake, FakeModule()),
     )
     source.start()
-    source._callback(None, 0, None, 2)
-    assert isinstance(source._callback_error, RuntimeError)
+    source._callback(b"\0\0\0\0" * 256, 256, None, 2)
+    frame = await anext(source.frames())
+
+    assert len(frame) == 640
+    assert source.callback_status_count == 1
+    assert source._callback_error is None
+    source.stop()
+
+
+@pytest.mark.asyncio
+async def test_inactive_stream_raises_instead_of_emitting_silence(device):
+    fake = FakePyAudio()
+    source = LoopbackAudioSource(
+        device,
+        pyaudio_factory=lambda: (fake, FakeModule()),
+        silence_after_s=0.02,
+    )
+    source.start()
+    fake.stream.active = False
+
+    with pytest.raises(LoopbackError, match="became inactive"):
+        await anext(source.frames())
     source.stop()
 
 

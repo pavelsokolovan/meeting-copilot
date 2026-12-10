@@ -24,6 +24,11 @@ audio = [
     "soxr>=1.0",
     "PyAudioWPatch>=0.2.12.7; sys_platform == 'win32'",
 ]
+stt-local = [
+    "faster-whisper>=1.2,<2",
+    "webrtcvad-wheels>=2.0.14",
+    "numpy>=2.0",
+]
 
 [tool.setuptools.dynamic]
 version = { attr = "copilot.__version__" }

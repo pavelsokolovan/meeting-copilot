@@ -4,7 +4,7 @@ sample_rate = 16000
 
 [stt]
 backend = "auto"
-language = "pl"
+language = "uk"
 deepgram_model = "nova-3"
 deepgram_budget_minutes = 25000
 

@@ -58,6 +58,9 @@ class LoopbackAudioSource:
         self._converter: StreamingPCMConverter | None = None
         self._frame_consuming = False
         self._dropped_blocks = 0
+        self._callback_status_count = 0
+        self._reported_status_count = 0
+        self._last_status_log: float | None = None
         self._callback_error: BaseException | None = None
         self._stop_requested = threading.Event()
         self._logger = logging.getLogger("copilot.loopback")
@@ -65,6 +68,11 @@ class LoopbackAudioSource:
     @property
     def dropped_blocks(self) -> int:
         return self._dropped_blocks
+
+    @property
+    def callback_status_count(self) -> int:
+        """Number of callback invocations carrying non-zero PortAudio flags."""
+        return self._callback_status_count
 
     def start(self) -> None:
         if self._lifecycle == _Lifecycle.RUNNING:
@@ -75,6 +83,9 @@ class LoopbackAudioSource:
         self._stop_requested.clear()
         self._callback_error = None
         self._dropped_blocks = 0
+        self._callback_status_count = 0
+        self._reported_status_count = 0
+        self._last_status_log = None
         self._blocks = queue.Queue(maxsize=max(1, self._queue_capacity))
 
         try:
@@ -128,9 +139,7 @@ class LoopbackAudioSource:
         if self._stop_requested.is_set():
             return (None, 2)
         if status:
-            self._callback_error = RuntimeError(
-                f"PortAudio callback status flag: {status}"
-            )
+            self._callback_status_count += 1
         try:
             if in_data:
                 try:
@@ -197,6 +206,7 @@ class LoopbackAudioSource:
                     raise LoopbackError(
                         f"PortAudio callback failure: {self._callback_error}"
                     )
+                self._log_callback_statuses()
 
                 try:
                     timeout = max(0.001, next_silence - loop.time())
@@ -207,6 +217,9 @@ class LoopbackAudioSource:
                     )
                 except queue.Empty:
                     item = None
+
+                if self._lifecycle == _Lifecycle.RUNNING:
+                    self._ensure_stream_active()
 
                 if item is self._sentinel:
                     break
@@ -225,8 +238,40 @@ class LoopbackAudioSource:
                         next_silence += AUDIO_FRAME_DURATION_MS / 1000.0
         finally:
             self._frame_consuming = False
+            self._log_callback_statuses()
             if self._dropped_blocks:
                 self._logger.warning(
                     "Loopback queue overflow; dropped %d callback blocks",
                     self._dropped_blocks,
                 )
+
+    def _ensure_stream_active(self) -> None:
+        stream = self._stream
+        if stream is None:
+            raise LoopbackError("Loopback stream disappeared while capture was running")
+        try:
+            active = stream.is_active()
+        except Exception as exc:
+            raise LoopbackError(f"Could not check loopback stream status: {exc}") from exc
+        if not active:
+            raise LoopbackError(
+                "Loopback stream became inactive while capture was running; "
+                "the output device may have been removed"
+            )
+
+    def _log_callback_statuses(self) -> None:
+        count = self._callback_status_count
+        if count <= self._reported_status_count:
+            return
+        now = time.monotonic()
+        if (
+            self._last_status_log is not None
+            and now - self._last_status_log < 5.0
+        ):
+            return
+        self._logger.warning(
+            "PortAudio reported callback status flags %d time(s); capture continues",
+            count - self._reported_status_count,
+        )
+        self._reported_status_count = count
+        self._last_status_log = now

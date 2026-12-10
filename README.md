@@ -1,9 +1,9 @@
 # Meeting Copilot
 
-Meeting Copilot is a Windows desktop assistant for live meetings. This M0
-increment provides a runnable Python application skeleton only; audio
-capture, transcription, question detection, LLM integration, and a desktop
-overlay are not implemented yet.
+Meeting Copilot is a Windows desktop assistant for permitted live meetings.
+M3 adds offline, CPU-based local speech-to-text on top of the M0 application
+foundation and M1 audio pipeline. Question detection, LLM integration, and a
+desktop overlay are not implemented yet.
 
 ## Requirements
 
@@ -22,8 +22,10 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
-Use Python 3.11 or newer. The project currently supports the installed Python
-3.14 environment without any additional Python installation.
+M3 targets Python 3.11 on Windows 10. The core and hardware-independent tests
+also run in this checkout's Python 3.14 environment; the optional faster-whisper
+and WebRTC VAD installation and real-model path have not been validated on
+Python 3.14.
 
 ## Run
 
@@ -42,10 +44,10 @@ M1 adds device listing, WASAPI loopback capture, canonical WAV recording,
 and WAV replay. Audio dependencies are optional and normal M0 startup does
 not load or initialize them.
 
-Install from PowerShell on Windows:
+Install the audio and local STT extras from PowerShell on Windows:
 
 ```powershell
-python -m pip install -e ".[dev,audio]"
+python -m pip install -e ".[dev,audio,stt-local]"
 ```
 
 List loopback devices:
@@ -79,6 +81,75 @@ The replay CLI validates frame flow and reports progress; it does not play
 audio through the speakers. Listen to the recording in a media player to
 verify audible playback.
 
+## Local transcription (M3)
+
+M3 uses faster-whisper on CPU with int8 inference and WebRTC VAD. Neither
+package is imported by normal application startup. Models are downloaded
+explicitly and are required before transcribing; live sessions do not download
+models. The default `stt.backend = "auto"` selects local Whisper until the
+deferred Deepgram backend is implemented. Set `stt.backend = "local"` to select
+it explicitly; `deepgram` currently gives a configuration error.
+
+Download the configured model (default `small`) while online:
+
+```powershell
+python tools/download_model.py
+python tools/download_model.py --model base
+```
+
+WAV transcription is fast and lossless by default; `--realtime` paces the
+source at 20 ms per frame:
+
+```powershell
+python tools/transcribe.py --wav .\recordings\sample.wav --language pl
+python tools/transcribe.py --wav .\recordings\sample.wav --language en --realtime
+```
+
+Transcribe live system output using the configured loopback device:
+
+```powershell
+python tools/transcribe.py --live --language en
+```
+
+Live capture displays a consent reminder. Capture only with any required
+participant consent and in accordance with local law, meeting-platform rules,
+and organizational policy. Ctrl+C stops cleanly. Transcript text is printed
+to the console only; application logs contain timings and operational
+diagnostics, not transcript text or audio.
+
+Benchmark all selected models on the same VAD-segmented sample:
+
+```powershell
+python tools/bench_whisper.py --models base,small --wav .\local\stt-samples\en.wav --language en --threads 2,4
+```
+
+Only models already downloaded are tested. The report includes model load
+time, per-utterance p50/p95, total real-time factor, and logical core count.
+Benchmark and language-acceptance results are hardware- and sample-dependent;
+no model choice or latency target has been certified yet. Record the first
+Windows CPU run here before selecting the default model:
+
+| Model | Threads | Load time | p50 / p95 per utterance | Total RTF | Notes |
+|---|---:|---:|---:|---:|---|
+| base | 2 | 2.14s | 1.49s / 1.49s | 0.198 | `en.wav`; 1 utterance, 7.52s speech; 8 logical cores; preliminary |
+| base | 4 | 0.65s | 1.21s / 1.21s | 0.160 | Same sample; preliminary fastest result |
+| small | 2 | 1.89s | 5.58s / 5.58s | 0.742 | Same sample; preliminary |
+| small | 4 | 2.01s | 5.93s / 5.93s | 0.789 | Same sample; preliminary |
+
+These initial results contain only one utterance, so p50 and p95 are not
+meaningful percentiles yet. `base` with 4 threads was fastest in this run, but
+keep `small` as the configured default until accuracy is compared and a
+multi-utterance benchmark plus live test confirm the tradeoff. Load times can
+vary with cache state.
+
+Keep permitted test samples under the ignored `local/stt-samples/` directory.
+
+The local VAD segments 20 ms frames, retains up to 200 ms pre-roll and
+trailing silence, closes after the configured silence interval, and forces a
+cut at the configured utterance cap. Live inference uses a bounded queue and
+may drop the oldest waiting utterance under load; WAV transcription applies
+backpressure and does not drop utterances.
+
 ## Configuration
 
 The default configuration file is `config.toml` in the directory where the
@@ -102,3 +173,11 @@ values, `.env` contents, and API keys are not logged.
 ```powershell
 python -m pytest
 ```
+
+The automated suite uses scripted VAD and fake Whisper models and requires no
+audio device, network access, or downloaded model. The M3 specification has
+separate Windows acceptance cases for startup, offline transcription, each
+supported language, benchmarking, live capture, soak stability and privacy:
+[M3 testing steps](./doc/spec/M3-local-stt.md#13-testing). Run them
+independently and record only measured results; do not commit samples or
+transcripts.
