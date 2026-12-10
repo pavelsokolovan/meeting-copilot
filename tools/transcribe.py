@@ -25,7 +25,12 @@ from copilot.audio.file_source import WavFileSource, WavSourceError  # noqa: E40
 from copilot.audio.loopback import LoopbackAudioSource, LoopbackError  # noqa: E402
 from copilot.config import ConfigError, load_config  # noqa: E402
 from copilot.event_bus import EventBus  # noqa: E402
-from copilot.events import ErrorEvent, TranscriptFinal  # noqa: E402
+from copilot.events import (  # noqa: E402
+    ErrorEvent,
+    StatusChanged,
+    TranscriptFinal,
+    TranscriptPartial,
+)
 from copilot.logging_utils import setup_logging  # noqa: E402
 from copilot.stt import STTBackendError, STTSelectionError, create_stt_backend  # noqa: E402
 from copilot.stt.pump import pump_audio  # noqa: E402
@@ -41,7 +46,9 @@ def parse_args() -> argparse.Namespace:
     source.add_argument("--live", action="store_true")
     parser.add_argument("--config", type=Path, default=Path("config.toml"))
     parser.add_argument("--model")
+    parser.add_argument("--backend", choices=("local", "deepgram", "auto"))
     parser.add_argument("--language", choices=("pl", "en", "ru", "uk"))
+    parser.add_argument("--no-partials", action="store_true")
     parser.add_argument(
         "--realtime",
         action="store_true",
@@ -82,6 +89,10 @@ async def transcribe(args: argparse.Namespace) -> int:
     if args.wav is not None and not args.wav.is_file():
         print(f"WAV file not found: {args.wav}", file=sys.stderr)
         return 2
+    resolved_selection = args.backend or config.stt.backend
+    if args.model and resolved_selection in {"deepgram", "auto"}:
+        print("Argument error: --model applies only to local STT", file=sys.stderr)
+        return 2
     if config.audio.sample_rate != 16_000:
         print(
             "Configuration error: audio.sample_rate must be 16000 for M3",
@@ -94,6 +105,7 @@ async def transcribe(args: argparse.Namespace) -> int:
         local_settings = local_settings.model_copy(update={"model": args.model})
     stt_settings = config.stt.model_copy(
         update={
+            "backend": args.backend or config.stt.backend,
             "language": args.language or config.stt.language,
             "local": local_settings,
         }
@@ -106,7 +118,8 @@ async def transcribe(args: argparse.Namespace) -> int:
         last_latency = seconds
 
     def print_final(event: TranscriptFinal) -> None:
-        nonlocal last_latency
+        nonlocal last_latency, last_partial_text
+        last_partial_text = None
         latency = (
             f"{last_latency:.2f}s"
             if last_latency is not None
@@ -123,7 +136,17 @@ async def transcribe(args: argparse.Namespace) -> int:
         if event.component == "stt" and event.recoverable:
             print(f"STT error: {event.message}", file=sys.stderr, flush=True)
 
+    last_partial_text: str | None = None
+
+    def print_partial(event: TranscriptPartial) -> None:
+        nonlocal last_partial_text
+        if args.no_partials or event.text == last_partial_text:
+            return
+        last_partial_text = event.text
+        print(f"~ ({event.lang}) {event.text}", flush=True)
+
     bus.subscribe(TranscriptFinal, print_final)
+    bus.subscribe(TranscriptPartial, print_partial)
     bus.subscribe(ErrorEvent, print_error)
     lossless = args.wav is not None
     try:
@@ -132,7 +155,14 @@ async def transcribe(args: argparse.Namespace) -> int:
             bus,
             lossless=lossless,
             latency_callback=report_latency,
+            config_path=args.config,
         )
+        print(f"Resolved backend: {backend.name}", flush=True)
+        if backend.name == "deepgram":
+            print("Audio is sent to Deepgram (cloud).", flush=True)
+            if args.wav is not None:
+                print("WAV input is paced in real time for Deepgram.", flush=True)
+                args.realtime = True
         if args.wav is not None:
             source = WavFileSource(args.wav, real_time=args.realtime)
         else:
@@ -154,6 +184,10 @@ async def transcribe(args: argparse.Namespace) -> int:
             stt_settings.language,
             lossless=lossless,
         )
+        terminal_error = getattr(backend, "_terminal_error", None)
+        if terminal_error is not None:
+            print(f"Transcription error: {terminal_error}", file=sys.stderr)
+            return 2
     except (
         DeviceError,
         LoopbackError,

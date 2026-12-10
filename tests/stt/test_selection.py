@@ -31,12 +31,12 @@ def test_auto_selection_uses_local_and_announces_deferred_deepgram():
     events = []
     bus.subscribe(StatusChanged, events.append)
 
-    backend = create_stt_backend(settings("auto"), bus)
+    backend = create_stt_backend(settings("auto"), bus, api_key="")
 
     assert backend.name == "local"
-    assert "Deepgram is not implemented" in events[0].detail
+    assert "Using local Whisper" in events[0].detail
 
 
 def test_deepgram_selection_fails_with_configuration_guidance():
-    with pytest.raises(STTSelectionError, match="Set stt.backend = 'local'"):
-        create_stt_backend(settings("deepgram"), EventBus())
+    with pytest.raises(STTSelectionError, match="DEEPGRAM_API_KEY|stt-cloud"):
+        create_stt_backend(settings("deepgram"), EventBus(), api_key="")

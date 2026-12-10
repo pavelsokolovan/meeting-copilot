@@ -29,6 +29,10 @@ stt-local = [
     "webrtcvad-wheels>=2.0.14",
     "numpy>=2.0",
 ]
+stt-cloud = [
+    "websockets>=14,<18",
+    "python-dotenv>=1.0",
+]
 
 [tool.setuptools.dynamic]
 version = { attr = "copilot.__version__" }

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 import tomllib
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 class ConfigError(Exception):
@@ -34,8 +34,16 @@ class SttSettings(BaseModel):
     backend: Literal["auto", "deepgram", "local"]
     language: Literal["pl", "en", "ru", "uk"]
     deepgram_model: str = Field(min_length=1)
+    deepgram_url: str = "wss://api.eu.deepgram.com/v1/listen"
     deepgram_budget_minutes: int = Field(gt=0)
     local: LocalSttSettings
+
+    @field_validator("deepgram_url")
+    @classmethod
+    def validate_deepgram_url(cls, value: str) -> str:
+        if not value.startswith("wss://"):
+            raise ValueError("deepgram_url must start with wss://")
+        return value
 
 
 class DetectSettings(BaseModel):

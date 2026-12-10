@@ -14,6 +14,8 @@ class AudioLevel:
 
 @dataclass(frozen=True, slots=True)
 class TranscriptPartial:
+    """Partial text; t is the end of audio covered by the result, in seconds."""
+
     text: str
     lang: str
     t: float

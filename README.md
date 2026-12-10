@@ -87,8 +87,8 @@ M3 uses faster-whisper on CPU with int8 inference and WebRTC VAD. Neither
 package is imported by normal application startup. Models are downloaded
 explicitly and are required before transcribing; live sessions do not download
 models. The default `stt.backend = "auto"` selects local Whisper until the
-deferred Deepgram backend is implemented. Set `stt.backend = "local"` to select
-it explicitly; `deepgram` currently gives a configuration error.
+Deepgram key and cloud extra are not available. Set `stt.backend = "local"` for
+offline local transcription or `deepgram` for cloud streaming.
 
 Download the configured model (default `small`) while online:
 
@@ -150,6 +150,36 @@ cut at the configured utterance cap. Live inference uses a bounded queue and
 may drop the oldest waiting utterance under load; WAV transcription applies
 backpressure and does not drop utterances.
 
+## Deepgram streaming transcription (M2)
+
+Install the cloud extra:
+
+```powershell
+python -m pip install -e ".[dev,audio,stt-local,stt-cloud]"
+```
+
+Put the key in `.env` beside `config.toml`, or set `DEEPGRAM_API_KEY` in the
+environment:
+
+```dotenv
+DEEPGRAM_API_KEY=your_key
+```
+
+Set `stt.backend = "deepgram"` (or use `--backend deepgram`) and transcribe:
+
+```powershell
+python tools/transcribe.py --live --backend deepgram --language en
+python tools/transcribe.py --wav .\local\stt-samples\pl.wav --backend deepgram --language pl
+```
+
+Deepgram WAV input is always paced in real time. Use `--no-partials` to hide
+partial transcripts. `--model` is available for local mode only.
+
+**Privacy:** Deepgram mode sends all captured system audio, including sounds
+from other applications, to Deepgram as a third party. Participant consent may
+be required by local law or organizational policy. API keys, audio, transcript
+text, and raw server messages are not written to application logs.
+
 ## Configuration
 
 The default configuration file is `config.toml` in the directory where the
@@ -159,7 +189,9 @@ tools and tests. Missing files raise a clear configuration error.
 Unknown configuration keys are rejected. Expected enum values and field names
 appear in validation messages. Keep API keys and other secrets in `.env` or
 the future Credential Manager integration; never put secrets in
-`config.toml`. The `.env.example` file contains placeholders only.
+`config.toml`. The optional `stt.deepgram_url` key defaults to
+`wss://api.eu.deepgram.com/v1/listen` and must use `wss://`. The
+`.env.example` file contains placeholders only.
 
 ## Logging
 

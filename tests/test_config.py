@@ -14,6 +14,7 @@ sample_rate = 16000
 backend = "auto"
 language = "pl"
 deepgram_model = "nova-3"
+deepgram_url = "wss://api.eu.deepgram.com/v1/listen"
 deepgram_budget_minutes = 25000
 
 [stt.local]
@@ -86,3 +87,13 @@ def test_missing_file_is_actionable(tmp_path):
 
     with pytest.raises(ConfigError, match="Configuration file not found"):
         load_config(path)
+
+
+def test_deepgram_url_must_use_wss(tmp_path):
+    text = VALID_CONFIG.replace(
+        "deepgram_url = \"wss://api.eu.deepgram.com/v1/listen\"",
+        "deepgram_url = \"https://api.deepgram.com/v1/listen\"",
+    )
+
+    with pytest.raises(ConfigError, match="deepgram_url must start with wss://"):
+        load_config(write_config(tmp_path, text))
