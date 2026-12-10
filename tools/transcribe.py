@@ -32,7 +32,7 @@ from copilot.events import (  # noqa: E402
     TranscriptPartial,
 )
 from copilot.logging_utils import setup_logging  # noqa: E402
-from copilot.stt import STTBackendError, STTSelectionError, create_stt_backend  # noqa: E402
+from copilot.stt import STTBackendError, STTManager, STTSelectionError  # noqa: E402
 from copilot.stt.pump import pump_audio  # noqa: E402
 from copilot.vad import VADUnavailableError  # noqa: E402
 
@@ -148,24 +148,27 @@ async def transcribe(args: argparse.Namespace) -> int:
     bus.subscribe(TranscriptFinal, print_final)
     bus.subscribe(TranscriptPartial, print_partial)
     bus.subscribe(ErrorEvent, print_error)
-    lossless = args.wav is not None
-    try:
-        backend = create_stt_backend(
-            stt_settings,
-            bus,
-            lossless=lossless,
-            latency_callback=report_latency,
-            config_path=args.config,
+    bus.subscribe(
+        StatusChanged,
+        lambda event: print(
+            f"STT {event.state}: {event.detail}",
+            flush=True,
         )
-        print(f"Resolved backend: {backend.name}", flush=True)
-        if backend.name == "deepgram":
-            print("Audio is sent to Deepgram (cloud).", flush=True)
-            if args.wav is not None:
-                print("WAV input is paced in real time for Deepgram.", flush=True)
-                args.realtime = True
-        if args.wav is not None:
-            source = WavFileSource(args.wav, real_time=args.realtime)
-        else:
+        if event.component == "stt"
+        and event.state in {"selected", "switching", "ready", "failed"}
+        else None,
+    )
+    lossless = args.wav is not None
+    manager = STTManager(
+        stt_settings,
+        bus,
+        lossless=lossless,
+        config_path=args.config,
+        latency_callback=report_latency,
+    )
+    try:
+        device = None
+        if args.wav is None:
             lower_process_priority()
             devices = enumerate_devices()
             device = resolve_loopback_device(
@@ -177,14 +180,26 @@ async def transcribe(args: argparse.Namespace) -> int:
                 "consent and must follow local law and organizational policy."
             )
             print(f"Selected device: [{device.index}] {device.name}")
+        await manager.start(stt_settings.language)
+        print(f"Active backend: {manager.active_backend}", flush=True)
+        if manager.active_backend == "deepgram":
+            print("Audio is sent to Deepgram (cloud).", flush=True)
+        if args.wav is not None:
+            realtime = args.realtime or manager.active_backend == "deepgram"
+            if realtime and not args.realtime:
+                print("WAV input is paced in real time for Deepgram.", flush=True)
+            source = WavFileSource(args.wav, real_time=realtime)
+        else:
+            assert device is not None
             source = LoopbackAudioSource(device)
         await pump_audio(
             source,
-            backend,
+            manager,
             stt_settings.language,
             lossless=lossless,
+            backend_started=True,
         )
-        terminal_error = getattr(backend, "_terminal_error", None)
+        terminal_error = manager.terminal_error
         if terminal_error is not None:
             print(f"Transcription error: {terminal_error}", file=sys.stderr)
             return 2
@@ -196,11 +211,16 @@ async def transcribe(args: argparse.Namespace) -> int:
         VADUnavailableError,
         WavSourceError,
     ) as exc:
+        await manager.abort()
         print(f"Transcription error: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
+        await manager.abort()
         print(f"Transcription error: {exc}", file=sys.stderr)
         return 2
+    except BaseException:
+        await manager.abort()
+        raise
 
     logging.getLogger("copilot.stt").info("Transcription completed")
     return 0

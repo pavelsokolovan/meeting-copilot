@@ -59,6 +59,7 @@ class DeepgramBackend:
         self._stopping = False
         self._aborted = False
         self._terminal_error: STTBackendError | None = None
+        self._terminal_reason: str | None = None
         self._sender_task: asyncio.Task | None = None
         self._receiver_task: asyncio.Task | None = None
         self._reconnect_lock = asyncio.Lock()
@@ -80,6 +81,14 @@ class DeepgramBackend:
     @property
     def streamed_seconds(self) -> float:
         return self._sent_frames * _FRAME_DURATION
+
+    @property
+    def terminal_error(self) -> STTBackendError | None:
+        return self._terminal_error
+
+    @property
+    def terminal_reason(self) -> str | None:
+        return self._terminal_reason
 
     @property
     def dropped_frames(self) -> int:
@@ -125,6 +134,7 @@ class DeepgramBackend:
         self._stopping = False
         self._aborted = False
         self._terminal_error = None
+        self._terminal_reason = None
         self._pending.clear()
         self._pushed_frames = 0
         self._sent_frames = 0
@@ -197,25 +207,32 @@ class DeepgramBackend:
             await asyncio.gather(self._sender_task, return_exceptions=True)
             self._sender_task = None
 
-        if self._socket is not None and self._terminal_error is None:
-            await self._flush_pending()
-            try:
-                await self._socket.send(json.dumps({"type": "CloseStream"}))
-            except Exception:
-                pass
-
-            if self._receiver_task is not None:
+        if self._terminal_error is None:
+            if self._socket is not None:
+                await self._flush_pending()
                 try:
-                    await asyncio.wait_for(
-                        asyncio.shield(self._receiver_task),
-                        timeout=5.0,
-                    )
-                except asyncio.TimeoutError:
-                    await self._close_socket()
-                    await asyncio.gather(
-                        self._receiver_task,
-                        return_exceptions=True,
-                    )
+                    await self._socket.send(json.dumps({"type": "CloseStream"}))
+                except Exception:
+                    pass
+
+                if self._receiver_task is not None:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.shield(self._receiver_task),
+                            timeout=5.0,
+                        )
+                    except asyncio.TimeoutError:
+                        await self._close_socket()
+                        await asyncio.gather(
+                            self._receiver_task,
+                            return_exceptions=True,
+                        )
+                    self._receiver_task = None
+        else:
+            await self._close_socket()
+            if self._receiver_task is not None:
+                self._receiver_task.cancel()
+                await asyncio.gather(self._receiver_task, return_exceptions=True)
                 self._receiver_task = None
 
         final = self._utterance.emit_final()
@@ -264,9 +281,10 @@ class DeepgramBackend:
         try:
             import websockets
         except ImportError as exc:
-            raise STTBackendError(
+            raise self._terminal(
                 'Deepgram cloud extra is unavailable. Install with '
-                'python -m pip install -e ".[stt-cloud]".'
+                'python -m pip install -e ".[stt-cloud]".',
+                "unavailable",
             ) from exc
 
         if self._pending:
@@ -383,6 +401,7 @@ class DeepgramBackend:
     def _terminal(self, message: str, detail: str) -> STTBackendError:
         error = STTBackendError(message)
         self._terminal_error = error
+        self._terminal_reason = detail
         self.event_bus.publish(ErrorEvent("stt", message, False))
         self.event_bus.publish(StatusChanged("stt", "failed", detail))
         return error

@@ -14,9 +14,11 @@ async def pump_audio(
     language: str,
     *,
     lossless: bool = False,
+    backend_started: bool = False,
 ) -> None:
     """Run one source/backend lifecycle, cleaning up on EOF or cancellation."""
-    await backend.start(language)
+    if not backend_started:
+        await backend.start(language)
     source_started = False
     try:
         source.start()

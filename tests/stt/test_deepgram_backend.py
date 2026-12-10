@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from copilot.event_bus import EventBus
+from copilot.stt.base import STTBackendError
 from copilot.stt.deepgram_backend import DeepgramBackend
 
 
@@ -102,3 +103,24 @@ async def test_protocol_parameters_auth_and_stop():
         json.loads(item) for item in socket.sent if isinstance(item, str)
     ]
     assert [event.text for event in finals] == ["close flush works"]
+
+
+@pytest.mark.asyncio
+async def test_stop_closes_receiver_after_terminal_stream_failure():
+    socket = FakeSocket()
+    backend = DeepgramBackend(stt_settings(), "test-key", EventBus())
+    backend._socket = socket
+    backend._started = True
+    backend._terminal_error = STTBackendError("terminal failure")
+
+    async def wait_for_cancel():
+        await asyncio.Event().wait()
+
+    backend._receiver_task = asyncio.create_task(wait_for_cancel())
+    receiver = backend._receiver_task
+
+    await backend.stop()
+
+    assert socket.closed
+    assert receiver.cancelled()
+    assert backend.terminal_error is not None

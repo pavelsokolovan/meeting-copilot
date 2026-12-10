@@ -86,9 +86,12 @@ verify audible playback.
 M3 uses faster-whisper on CPU with int8 inference and WebRTC VAD. Neither
 package is imported by normal application startup. Models are downloaded
 explicitly and are required before transcribing; live sessions do not download
-models. The default `stt.backend = "auto"` selects local Whisper until the
-Deepgram key and cloud extra are not available. Set `stt.backend = "local"` for
-offline local transcription or `deepgram` for cloud streaming.
+models. The default `stt.backend = "auto"` selects Deepgram only when the key
+and cloud extra are available; otherwise it selects local Whisper. M4's STT
+manager falls back to local Whisper if cloud startup or its bounded reconnect
+attempts fail, or when the configured soft usage budget is reached. Set
+`stt.backend = "local"` for offline local transcription or `deepgram` to
+require cloud streaming without automatic provider fallback.
 
 Download the configured model (default `small`) while online:
 
@@ -158,6 +161,12 @@ Install the cloud extra:
 python -m pip install -e ".[dev,audio,stt-local,stt-cloud]"
 ```
 
+Both `stt-local` and `stt-cloud` are required for automatic cloud-to-local
+fallback. If `stt.backend = "auto"` and either the cloud extra or a key is
+missing, the manager selects local Whisper. The `auto` policy also selects
+local when its cumulative streamed-audio budget is exhausted. A configured
+`deepgram` backend instead reports setup and connection failures.
+
 Put the key in `.env` beside `config.toml`, or set `DEEPGRAM_API_KEY` in the
 environment:
 
@@ -179,6 +188,27 @@ partial transcripts. `--model` is available for local mode only.
 from other applications, to Deepgram as a third party. Participant consent may
 be required by local law or organizational policy. API keys, audio, transcript
 text, and raw server messages are not written to application logs.
+
+The STT manager exposes `switch_backend("local")` and
+`switch_backend("deepgram")` for application integrations. There is no UI or
+hotkey for switching yet. A manual switch to Deepgram is allowed even after
+the soft budget is reached and is reported as an override.
+
+The manager counts audio seconds successfully sent to Deepgram (including
+silence), not wall-clock time or frames merely offered to the provider. It
+persists the cumulative count outside the repository at
+`%LOCALAPPDATA%\MeetingCopilot\deepgram-usage.json` on Windows. The count
+persists across meetings and application restarts. The configured
+`deepgram_budget_minutes` is an approximate, application-side soft guardrail;
+it is not Deepgram account credit or billing, and the Deepgram console remains
+authoritative.
+
+If the usage JSON is corrupt or has an unsupported schema, automatic mode
+fails closed to local STT and explicit cloud mode reports the problem. The
+manager will not erase or reset the ledger. To repair it, stop transcription,
+back up the file, correct it to schema version 1 with a finite non-negative
+`total_streamed_seconds`, or deliberately move/delete it to reset the local
+counter before starting again.
 
 ## Configuration
 

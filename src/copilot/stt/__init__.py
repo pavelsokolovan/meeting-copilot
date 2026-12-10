@@ -106,6 +106,8 @@ __all__ = [
     "STTBackend",
     "STTBackendError",
     "STTSelectionError",
+    "STTManager",
+    "STTManagerError",
     "WhisperBackend",
     "DeepgramBackend",
     "create_stt_backend",
@@ -118,3 +120,6 @@ def __getattr__(name: str):
 
         return DeepgramBackend
     raise AttributeError(name)
+
+
+from .manager import STTManager, STTManagerError  # noqa: E402
