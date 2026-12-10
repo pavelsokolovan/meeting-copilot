@@ -1,9 +1,9 @@
 # Meeting Copilot
 
 Meeting Copilot is a Windows desktop assistant for permitted live meetings.
-M3 adds offline, CPU-based local speech-to-text on top of the M0 application
-foundation and M1 audio pipeline. Question detection, LLM integration, and a
-desktop overlay are not implemented yet.
+M5 adds final-transcript question detection, turn merging, manual triggers, and
+bounded in-memory conversation context on top of the M0–M4 foundation. LLM
+integration and a desktop overlay are not implemented yet.
 
 ## Requirements
 
@@ -152,6 +152,54 @@ trailing silence, closes after the configured silence interval, and forces a
 cut at the configured utterance cap. Live inference uses a bounded queue and
 may drop the oldest waiting utterance under load; WAV transcription applies
 backpressure and does not drop utterances.
+
+## Question detection and context (M5)
+
+Question detection consumes final transcripts only. It merges nearby finals,
+recognizes questions in Polish, English, Russian, and Ukrainian, supports the
+`questions` and `answer_all` trigger modes, and retains a bounded in-memory
+history for the future answer generator. M5 does not call an LLM or display a
+UI; context is not written to logs or files.
+
+Run the detector on sentence fixtures without audio hardware, a model, or a
+network connection:
+
+```powershell
+python tools\detect_questions.py --sentences .\local\detect\en.txt --language en --show-skipped
+```
+
+Each non-empty line is one final transcript. Lines may optionally start with
+stream timestamps in `start-end|text` form; untimed lines are spaced two
+seconds apart. For example, `10.0-11.5|Tell me about` followed by
+`12.5-14.0|your experience with Python` is merged with the default
+`detect.merge_window_s = 1.5`. Use `--mode answer_all` to trigger on any turn
+of at least four words, or `--merge-window` to override the configured
+interval. `--show-skipped` prints turns that did not trigger.
+
+Run detection on a WAV through the existing STT path (the configured local
+model must already be downloaded for offline mode):
+
+```powershell
+python tools\detect_questions.py --wav .\local\stt-samples\en.wav --language en --backend local
+```
+
+The tool accepts the same `--backend`, `--model`, and `--realtime` options as
+`tools\transcribe.py`. `--language` and `--mode` default to `config.toml`.
+Transcript text is shown in the console only.
+
+Hotkey wiring is planned for M7. Until then, application code can invoke
+`TurnAggregator.trigger_manual()` after starting the aggregator; it returns
+`False` when there is no turn to answer and otherwise publishes a `manual`
+`QuestionDetected` event. Call `close()` at session end and `context.reset()`
+when the session's in-memory history is no longer needed.
+
+Run the M5 checks with:
+
+```powershell
+python -m pytest -q tests\detect
+python -m pytest -q tests\llm
+python -m pytest -q tests\test_detect_lazy_imports.py
+```
 
 ## Deepgram streaming transcription (M2)
 

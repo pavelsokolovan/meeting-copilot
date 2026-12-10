@@ -37,8 +37,15 @@ class TranscriptFinal:
 
 @dataclass(frozen=True, slots=True)
 class QuestionDetected:
+    """A detected turn; t_start/t_end use the TranscriptFinal stream clock."""
+
     text: str
     reason: QuestionReason
+    question_id: int = 0
+    turn_id: int = 0
+    t_start: float = 0.0
+    t_end: float = 0.0
+    lang: str = ""
 
 
 @dataclass(frozen=True, slots=True)

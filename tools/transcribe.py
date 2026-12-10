@@ -76,7 +76,10 @@ def lower_process_priority() -> None:
         raise OSError("SetPriorityClass failed without a Windows error code")
 
 
-async def transcribe(args: argparse.Namespace) -> int:
+async def transcribe(
+    args: argparse.Namespace,
+    event_bus: EventBus | None = None,
+) -> int:
     setup_logging()
     try:
         config = load_config(args.config)
@@ -110,7 +113,7 @@ async def transcribe(args: argparse.Namespace) -> int:
             "local": local_settings,
         }
     )
-    bus = EventBus()
+    bus = event_bus if event_bus is not None else EventBus()
     last_latency: float | None = None
 
     def report_latency(seconds: float) -> None:

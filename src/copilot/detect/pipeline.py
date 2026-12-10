@@ -1,0 +1,414 @@
+"""Final-transcript turn merging, classification, and question publication."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+import logging
+import re
+import threading
+import time
+from typing import Protocol
+
+from ..event_bus import EventBus
+from ..events import (
+    ErrorEvent,
+    QuestionDetected,
+    QuestionReason,
+    StatusChanged,
+    TranscriptFinal,
+)
+from ..llm.context import ConversationContext, ContextTurn
+from .question import classify, ends_with_question_mark, has_words
+from .similarity import is_clearly_different
+
+
+MAX_QUESTION_CHARS = 1000
+_CLOCK_RESTART_TOLERANCE_S = 0.05
+_logger = logging.getLogger("copilot.detect")
+
+
+class TimerHandle(Protocol):
+    def cancel(self) -> None: ...
+
+
+class Scheduler(Protocol):
+    def call_later(self, delay_s: float, fn: Callable[[], None]) -> TimerHandle: ...
+
+
+@dataclass(slots=True)
+class _PendingTurn:
+    text: str
+    lang: str
+    t_start: float
+    t_end: float
+    t_final: float
+    arrival: float
+
+
+class _LoopScheduler:
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+
+    def call_later(
+        self,
+        delay_s: float,
+        fn: Callable[[], None],
+    ) -> asyncio.TimerHandle:
+        return self._loop.call_later(delay_s, fn)
+
+
+class TurnAggregator:
+    """Merge final transcript events and publish answerable turns."""
+
+    def __init__(
+        self,
+        bus: EventBus,
+        *,
+        language: str,
+        mode: str,
+        merge_window_s: float,
+        context: ConversationContext,
+        clock=time.monotonic,
+        scheduler: Scheduler | None = None,
+        on_turn: Callable[[ContextTurn, QuestionDetected | None], None] | None = None,
+    ) -> None:
+        if language not in {"pl", "en", "ru", "uk"}:
+            raise ValueError(f"Unsupported language: {language}")
+        if mode not in {"questions", "answer_all"}:
+            raise ValueError(f"Unsupported detection mode: {mode}")
+        if merge_window_s <= 0:
+            raise ValueError("merge_window_s must be greater than zero")
+        self.bus = bus
+        self.language = language
+        self.mode = mode
+        self.merge_window_s = merge_window_s
+        self.context = context
+        self.on_turn = on_turn
+        self._clock = clock
+        self._scheduler: Scheduler | None = scheduler
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread: int | None = None
+        self._lock = threading.RLock()
+        self._pending: _PendingTurn | None = None
+        self._timer: TimerHandle | None = None
+        self._last_turn: ContextTurn | None = None
+        self._last_turn_lang = language
+        self._turn_id = 0
+        self._question_id = 0
+        self._active_question_id: int | str | None = None
+        self._active_question_text: str | None = None
+        self._question_texts: dict[int, str] = {}
+        self._started = False
+        self._closed = False
+        self._counts = {"detected": 0, "suppressed": 0, "manual": 0, "dropped": 0}
+        self._reasons = {"punctuation": 0, "keyword": 0, "all": 0, "manual": 0}
+
+    def start(self) -> None:
+        with self._lock:
+            if self._started:
+                return
+            if self._closed:
+                raise RuntimeError("A closed TurnAggregator cannot be restarted.")
+            self._loop = asyncio.get_running_loop()
+            self._loop_thread = threading.get_ident()
+            if self._scheduler is None:
+                self._scheduler = _LoopScheduler(self._loop)
+            self._started = True
+        self.bus.subscribe(TranscriptFinal, self._on_final)
+        self.bus.publish(
+            StatusChanged(
+                "detect",
+                "ready",
+                f"mode={self.mode}; language={self.language}; "
+                f"merge_window_s={self.merge_window_s:g}",
+            )
+        )
+
+    def _on_final(self, event: TranscriptFinal) -> None:
+        loop = self._loop
+        if loop is not None and threading.get_ident() != self._loop_thread:
+            if loop.is_running():
+                loop.call_soon_threadsafe(self._accept_final, event)
+            return
+        self._accept_final(event)
+
+    def _accept_final(self, event: TranscriptFinal) -> None:
+        if not has_words(event.text):
+            return
+        lang = event.lang or self.language
+        arrival = self._clock()
+        flush_current = False
+        with self._lock:
+            if not self._started or self._closed:
+                return
+            pending = self._pending
+            if pending is not None:
+                gap = event.t_start - pending.t_end
+                mergeable = (
+                    -_CLOCK_RESTART_TOLERANCE_S <= gap <= self.merge_window_s
+                    and lang == pending.lang
+                )
+                if not mergeable:
+                    flush_current = True
+                else:
+                    pending.text = f"{pending.text} {event.text}"
+                    pending.t_end = event.t_end
+                    pending.t_final = arrival
+                    pending.arrival = arrival
+            if not flush_current and self._pending is None:
+                self._pending = _PendingTurn(
+                    text=event.text,
+                    lang=lang,
+                    t_start=event.t_start,
+                    t_end=event.t_end,
+                    t_final=arrival,
+                    arrival=arrival,
+                )
+
+        if flush_current:
+            self._flush()
+            with self._lock:
+                if not self._started or self._closed:
+                    return
+                self._pending = _PendingTurn(
+                    text=event.text,
+                    lang=lang,
+                    t_start=event.t_start,
+                    t_end=event.t_end,
+                    t_final=arrival,
+                    arrival=arrival,
+                )
+
+        with self._lock:
+            pending = self._pending
+            if pending is None:
+                return
+            self._cancel_timer_locked()
+            if ends_with_question_mark(pending.text):
+                immediate = True
+            else:
+                immediate = False
+                assert self._scheduler is not None
+                self._timer = self._scheduler.call_later(
+                    self.merge_window_s, self._flush
+                )
+        if immediate:
+            self._flush()
+
+    def _cancel_timer_locked(self) -> None:
+        timer = self._timer
+        self._timer = None
+        if timer is not None:
+            timer.cancel()
+
+    def _flush(self, *, manual: bool = False) -> ContextTurn | None:
+        with self._lock:
+            pending = self._pending
+            if pending is None:
+                return None
+            self._pending = None
+            self._cancel_timer_locked()
+            self._turn_id += 1
+            text = " ".join(pending.text.split())
+            if len(text) > MAX_QUESTION_CHARS:
+                text = text[-MAX_QUESTION_CHARS :]
+            turn_id = self._turn_id
+
+        turn = self.context.add_turn(
+            "THEM",
+            text,
+            pending.t_start,
+            pending.t_end,
+            turn_id=turn_id,
+        )
+        with self._lock:
+            self._last_turn = turn
+            self._last_turn_lang = pending.lang
+
+        wait_s = max(0.0, self._clock() - pending.arrival)
+        if manual:
+            question = self._emit(
+                turn,
+                "manual",
+                pending.t_final,
+                wait_s,
+                pending.lang,
+            )
+            self._report_turn(turn, question)
+            return turn
+
+        try:
+            result = classify(text, pending.lang, self.mode)
+        except Exception:
+            _logger.error("Question classification failed")
+            self.bus.publish(
+                ErrorEvent("detect", "Question classification failed.", True)
+            )
+            self._report_turn(turn, None)
+            return turn
+        if result is None:
+            with self._lock:
+                self._counts["dropped"] += 1
+            self._report_turn(turn, None)
+            return turn
+        question = self._emit(
+            turn,
+            result.reason,
+            pending.t_final,
+            wait_s,
+            pending.lang,
+        )
+        self._report_turn(turn, question)
+        return turn
+
+    def _emit(
+        self,
+        turn: ContextTurn,
+        reason: QuestionReason,
+        t_final: float,
+        wait_s: float,
+        lang: str,
+    ) -> QuestionDetected | None:
+        with self._lock:
+            if (
+                reason != "manual"
+                and self._active_question_id is not None
+                and (
+                    self._active_question_text is None
+                    or not is_clearly_different(
+                        self._active_question_text,
+                        turn.text,
+                    )
+                )
+            ):
+                self._counts["suppressed"] += 1
+                _logger.info("Question trigger suppressed=duplicate")
+                return None
+            self._question_id += 1
+            question_id = self._question_id
+            self._question_texts.clear()
+            self._question_texts[question_id] = turn.text
+            self._counts["detected"] += 1
+            self._reasons[reason] += 1
+            if reason == "manual":
+                self._counts["manual"] += 1
+        question = QuestionDetected(
+            text=turn.text,
+            reason=reason,
+            question_id=question_id,
+            turn_id=turn.turn_id,
+            t_start=turn.t_start,
+            t_end=turn.t_end,
+            lang=lang,
+        )
+        self.bus.publish(question)
+        now = self._clock()
+        _logger.info(
+            "Question detected reason=%s final_to_flush_s=%.6f "
+            "final_to_question_s=%.6f",
+            reason,
+            wait_s,
+            max(0.0, now - t_final),
+        )
+        return question
+
+    def _report_turn(
+        self,
+        turn: ContextTurn,
+        question: QuestionDetected | None,
+    ) -> None:
+        if self.on_turn is not None:
+            self.on_turn(turn, question)
+
+    def trigger_manual(self) -> bool:
+        loop = self._loop
+        if loop is None:
+            return False
+        with self._lock:
+            if not self._started or self._closed:
+                return False
+            available = self._pending is not None or self._last_turn is not None
+        if not available:
+            return False
+        if threading.get_ident() == self._loop_thread:
+            self._manual_on_loop()
+        elif loop.is_running():
+            loop.call_soon_threadsafe(self._manual_on_loop)
+        else:
+            return False
+        return True
+
+    def _manual_on_loop(self) -> None:
+        with self._lock:
+            if not self._started or self._closed:
+                return
+            has_pending = self._pending is not None
+        if has_pending:
+            turn = self._flush(manual=True)
+        else:
+            with self._lock:
+                turn = self._last_turn
+        if turn is not None and not has_pending:
+            with self._lock:
+                lang = self._last_turn_lang
+            question = self._emit(turn, "manual", self._clock(), 0.0, lang)
+            self._report_turn(turn, question)
+
+    def notify_answer_started(self, question_id: int | str) -> None:
+        with self._lock:
+            self._active_question_id = question_id
+            lookup_id = question_id
+            if isinstance(question_id, str) and question_id.isdecimal():
+                lookup_id = int(question_id)
+            self._active_question_text = (
+                self._question_texts.get(lookup_id)
+                if isinstance(lookup_id, int)
+                else None
+            )
+
+    def notify_answer_done(self, question_id: int | str) -> None:
+        with self._lock:
+            if question_id == self._active_question_id:
+                self._active_question_id = None
+                self._active_question_text = None
+                if isinstance(question_id, int):
+                    self._question_texts.pop(question_id, None)
+
+    def close(self) -> None:
+        loop = self._loop
+        if loop is not None and threading.get_ident() != self._loop_thread:
+            if loop.is_running():
+                loop.call_soon_threadsafe(self._close_on_loop)
+                return
+        self._close_on_loop()
+
+    def _close_on_loop(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            was_started = self._started
+            self._active_question_id = None
+            self._active_question_text = None
+        self.bus.unsubscribe(TranscriptFinal, self._on_final)
+        self._flush()
+        if was_started:
+            self.bus.publish(StatusChanged("detect", "stopped", ""))
+        with self._lock:
+            counts = dict(self._counts)
+            reasons = dict(self._reasons)
+        _logger.info(
+            "Detection stopped turns_dropped=%d questions_detected=%d "
+            "questions_suppressed=%d manual_triggers=%d "
+            "punctuation=%d keyword=%d all=%d manual=%d",
+            counts["dropped"],
+            counts["detected"],
+            counts["suppressed"],
+            counts["manual"],
+            reasons["punctuation"],
+            reasons["keyword"],
+            reasons["all"],
+            reasons["manual"],
+        )
