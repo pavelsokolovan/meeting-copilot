@@ -33,6 +33,10 @@ stt-cloud = [
     "websockets>=14,<18",
     "python-dotenv>=1.0",
 ]
+llm = [
+    "anthropic>=2.20,<3",
+    "python-dotenv>=1.0",
+]
 
 [tool.setuptools.dynamic]
 version = { attr = "copilot.__version__" }

@@ -2,8 +2,9 @@
 
 Meeting Copilot is a Windows desktop assistant for permitted live meetings.
 M5 adds final-transcript question detection, turn merging, manual triggers, and
-bounded in-memory conversation context on top of the M0–M4 foundation. LLM
-integration and a desktop overlay are not implemented yet.
+bounded in-memory conversation context on top of the M0–M4 foundation. M6 adds
+streaming Claude answers and session-only reference notes. The desktop overlay
+and its controls are planned for M7.
 
 ## Requirements
 
@@ -199,6 +200,110 @@ Run the M5 checks with:
 python -m pytest -q tests\detect
 python -m pytest -q tests\llm
 python -m pytest -q tests\test_detect_lazy_imports.py
+```
+
+## Claude answers (M6)
+
+Install the optional LLM dependency:
+
+```powershell
+python -m pip install -e ".[dev,llm]"
+```
+
+Set `ANTHROPIC_API_KEY` in the `.env` file beside `config.toml`, or set it in
+your environment. A process environment value takes precedence over `.env`.
+Never share or commit the key. `config.toml` selects the model and answer mode.
+The default is `meeting_copilot`, which uses session notes and recent
+conversation to suggest a general meeting reply. Use `--mode sales` when you
+want the stricter sales-only behavior. `llm.user_language` is used by
+`language_helper`.
+
+Ask a question without a microphone or STT model:
+
+```powershell
+python tools\answer.py --text "What is the Pro plan price?" --language en --context-text 'The Pro plan costs $25 per user each month.'
+```
+
+Use several `--text` values to provide recent conversation before the
+question. Use `--context-file` for a UTF-8 `.txt` or `.md` file stored
+anywhere on your computer, or repeat `--context-text` for pasted notes. These
+notes stay in memory for the run; the program does not copy them into the
+repository or write them to disk. The total context limit is 40,000 characters.
+
+Try a different mode or language:
+
+```powershell
+python tools\answer.py --text "Jakie są warunki?" --language pl --mode language_helper --context-text "The service renews monthly."
+```
+
+Replay audio or listen to permitted live system audio. For local transcription,
+install the audio and local STT extras and download the selected Whisper model
+first. Deepgram requires the STT cloud extra and sends captured audio to that
+provider.
+
+```powershell
+python -m pip install -e ".[dev,llm,audio,stt-local,stt-cloud]"
+python tools\answer.py --wav .\local\stt-samples\en.wav --language en --backend local
+python tools\answer.py --live --language en --backend local
+```
+
+The tool streams answer text and prints first-token time, total time, token
+usage, prompt-cache usage, retries, and truncation status. If the context is
+longer than 512 tokens, ask twice within five minutes and check the second
+answer's `cache read` count. Responses are sent to Anthropic. The question,
+recent transcript history, and any supplied notes leave your computer; use the
+tool only with permitted content and required participant consent. Neither
+prompts, transcripts, answers, notes, API keys, nor document names are written
+to application logs.
+
+### Manual M6 test steps (Windows PowerShell)
+
+1. Install `.[dev,llm]`. Open `.env` beside `config.toml` and add
+   `ANTHROPIC_API_KEY=your-key` (replace the example text with your key).
+   Keep the file private and do not commit it.
+2. Run the English typed question command above. Check that answer words arrive
+   in pieces (not all at once), followed by one timing line.
+3. Run this same kind of question with `--language pl`, then `en`, `ru`, and
+   `uk`. Check that each answer uses the selected language.
+4. Give the app a note with a fact, then ask for it:
+
+   ```powershell
+   python tools\answer.py --text "What does Pro cost?" --language en --context-text 'Pro costs $25 per month.'
+   ```
+
+   The default `meeting_copilot` mode should use the supplied note and avoid
+   guessing. To check the stricter sales behavior, add `--mode sales`; then ask
+   for a fact not in the note and check that it says the information is missing.
+5. Create a small UTF-8 note outside this repository, then use it with
+   `--context-file`:
+
+   ```powershell
+   New-Item -ItemType Directory -Force C:\Temp | Out-Null
+   'The Pro plan costs $25 per user per month.' | Set-Content -Encoding utf8 C:\Temp\meeting-notes.md
+   python tools\answer.py --text "What does Pro cost?" --context-file C:\Temp\meeting-notes.md
+   ```
+
+   Check that the answer uses the note. Try a `.pdf` file and check that the
+   tool tells you to paste its text instead.
+6. To check prompt caching, use notes longer than about 512 tokens, ask two
+   questions within five minutes, and compare the timing lines. The second
+   answer should show a non-zero cache-read count when Anthropic serves the
+   cached prompt.
+7. To check errors, temporarily use a bad key or turn off network access, run a
+   typed question, and check for a clear error without a traceback or secret.
+   Restore the working key and network afterwards.
+8. For audio, install the audio/local-STT extras, download the configured
+   Whisper model, then run the WAV example. For live audio, run the live
+   example only during a permitted meeting with any required consent. Ask a
+   second, different question while an answer is streaming; check that it
+   replaces the first answer.
+
+The automated M6 checks use a fake client and do not need a real API key or
+network connection:
+
+```powershell
+python -m pytest -q tests\llm
+python -m pytest -q
 ```
 
 ## Deepgram streaming transcription (M2)

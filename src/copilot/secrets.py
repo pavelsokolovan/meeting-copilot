@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 
 
-def get_deepgram_api_key(config_path: str | Path | None = None) -> str | None:
-    env_value = os.environ.get("DEEPGRAM_API_KEY")
+def _get_api_key(name: str, config_path: str | Path | None) -> str | None:
+    env_value = os.environ.get(name)
     if env_value and env_value.strip():
         return env_value.strip()
 
@@ -17,7 +17,7 @@ def get_deepgram_api_key(config_path: str | Path | None = None) -> str | None:
         from dotenv import dotenv_values
 
         values = dotenv_values(env_path)
-        value = values.get("DEEPGRAM_API_KEY")
+        value = values.get(name)
         if isinstance(value, str) and value.strip():
             return value.strip()
     except ImportError:
@@ -26,12 +26,20 @@ def get_deepgram_api_key(config_path: str | Path | None = None) -> str | None:
                 line = line.strip()
                 if not line or line.startswith("#") or "=" not in line:
                     continue
-                name, value = line.split("=", 1)
-                if name.strip() == "DEEPGRAM_API_KEY":
+                env_name, value = line.split("=", 1)
+                if env_name.strip() == name:
                     value = value.strip().strip("\"").strip("'")
                     if value:
                         return value
     return None
+
+
+def get_deepgram_api_key(config_path: str | Path | None = None) -> str | None:
+    return _get_api_key("DEEPGRAM_API_KEY", config_path)
+
+
+def get_anthropic_api_key(config_path: str | Path | None = None) -> str | None:
+    return _get_api_key("ANTHROPIC_API_KEY", config_path)
 
 
 lookup_deepgram_api_key = get_deepgram_api_key

@@ -158,11 +158,12 @@ async def _run_sentences(
     language: str,
     mode: str,
     merge_window_s: float,
+    context_turns: int,
     show_skipped: bool,
 ) -> int:
     timeline = _FakeTimeline()
     bus = EventBus()
-    context = ConversationContext(max_turns=6)
+    context = ConversationContext(max_turns=context_turns)
     aggregator = TurnAggregator(
         bus,
         language=language,
@@ -207,6 +208,7 @@ async def _run_wav(
     language: str,
     mode: str,
     merge_window_s: float,
+    context_turns: int,
 ) -> int:
     if not wav.is_file():
         print(f"WAV file not found: {wav}", file=sys.stderr)
@@ -216,7 +218,7 @@ async def _run_wav(
     from transcribe import transcribe
 
     bus = EventBus()
-    context = ConversationContext(max_turns=6)
+    context = ConversationContext(max_turns=context_turns)
     aggregator = TurnAggregator(
         bus,
         language=language,
@@ -264,6 +266,7 @@ async def run(args: argparse.Namespace) -> int:
                 language,
                 mode,
                 merge_window_s,
+                config.llm.context_turns,
                 args.show_skipped,
             )
         return await _run_wav(
@@ -272,6 +275,7 @@ async def run(args: argparse.Namespace) -> int:
             language,
             mode,
             merge_window_s,
+            config.llm.context_turns,
         )
     except (OSError, UnicodeError, ValueError) as exc:
         print(f"Input error: {exc}", file=sys.stderr)

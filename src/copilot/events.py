@@ -66,6 +66,12 @@ class AnswerDone:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerAborted:
+    question_id: str
+    reason: Literal["superseded", "cancelled", "failed", "refused"]
+
+
+@dataclass(frozen=True, slots=True)
 class StatusChanged:
     component: str
     state: str

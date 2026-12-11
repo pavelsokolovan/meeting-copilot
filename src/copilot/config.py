@@ -59,7 +59,14 @@ class LlmSettings(BaseModel):
     model: str = Field(min_length=1)
     max_tokens: int = Field(gt=0, le=100000)
     context_turns: int = Field(gt=0, le=100)
-    mode: Literal["sales", "language_helper", "interview_practice", "notes"]
+    mode: Literal[
+        "meeting_copilot",
+        "sales",
+        "language_helper",
+        "interview_practice",
+        "notes",
+    ] = "meeting_copilot"
+    user_language: Literal["pl", "en", "ru", "uk"] = "en"
 
 
 class UiSettings(BaseModel):

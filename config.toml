@@ -24,7 +24,8 @@ merge_window_s = 1.5
 model = "claude-haiku-5-5"
 max_tokens = 300
 context_turns = 6
-mode = "sales"
+mode = "meeting_copilot"
+user_language = "en"
 
 [ui]
 opacity = 0.9
