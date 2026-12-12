@@ -4,7 +4,7 @@ Meeting Copilot is a Windows desktop assistant for permitted live meetings.
 M5 adds final-transcript question detection, turn merging, manual triggers, and
 bounded in-memory conversation context on top of the M0–M4 foundation. M6 adds
 streaming Claude answers and session-only reference notes. The desktop overlay
-and its controls are planned for M7.
+with tray, global hotkeys and settings is available in M7.
 
 ## Requirements
 
@@ -188,11 +188,13 @@ The tool accepts the same `--backend`, `--model`, and `--realtime` options as
 `tools\transcribe.py`. `--language` and `--mode` default to `config.toml`.
 Transcript text is shown in the console only.
 
-Hotkey wiring is planned for M7. Until then, application code can invoke
-`TurnAggregator.trigger_manual()` after starting the aggregator; it returns
-`False` when there is no turn to answer and otherwise publishes a `manual`
-`QuestionDetected` event. Call `close()` at session end and `context.reset()`
-when the session's in-memory history is no longer needed.
+The M7 overlay exposes global hotkeys for manual answer triggering, answer
+cancellation, copying, pause/resume and showing or hiding the window.
+Application code can also invoke `TurnAggregator.trigger_manual()` after
+starting the aggregator; it returns `False` when there is no turn to answer
+and otherwise publishes a `manual` `QuestionDetected` event. Call `close()`
+at session end and `context.reset()` when the session's in-memory history is
+no longer needed.
 
 Run the M5 checks with:
 
@@ -306,6 +308,109 @@ python -m pytest -q tests\llm
 python -m pytest -q
 ```
 
+## Desktop overlay (M7)
+
+Install the optional UI and the components you intend to use:
+
+```powershell
+python -m pip install -e ".[dev,audio,stt-local,stt-cloud,llm,ui]"
+```
+
+`stt-local` needs the configured Whisper model downloaded before a live session.
+Cloud speech recognition and Claude are optional: enter their keys in the
+overlay's **Settings** dialog (saved to Windows Credential Manager), or use
+environment variables / the `.env` beside `config.toml`. Environment values
+take precedence over `.env`, which takes precedence over Credential Manager.
+The overlay never displays a key value. `stt.backend = "local"` keeps audio
+transcription on-device; Deepgram sends system audio to Deepgram, and Claude
+receives questions, recent conversation and any session notes.
+
+Start the app idle:
+
+```powershell
+python -m copilot --overlay
+```
+
+The original `python -m copilot` command remains a headless initialization
+check. The overlay is an ordinary topmost window and is visible in screen
+sharing; it does not conceal itself from capture. Each Start from idle shows
+no confirmation dialog; the Start tooltip describes the consent and sharing
+considerations. Hiding the window or using the tray does not stop listening.
+
+To exercise the real overlay without opening an audio device or contacting a
+service, run the scripted demo:
+
+```powershell
+python tools\ui_demo.py
+```
+
+### Manual M7 acceptance steps (Windows)
+
+1. Install the extras above. Run `python tools\list_devices.py` and note an
+   active WASAPI loopback output name. For offline acceptance, set
+   `stt.backend = "local"` and `audio.output_device` to that exact name in
+   `config.toml`; download the configured Whisper model with
+   `python tools\download_model.py`. For a Deepgram/Claude test, enter the
+   keys in **Settings** instead. Keep real keys out of `config.toml` and Git.
+2. Run `python -m copilot --overlay`. Confirm the window opens idle, stays
+   above other windows, and does not steal focus from another app. Review the
+   Start tooltip's privacy reminder. Move and resize the
+   overlay; close it with × and confirm listening continues. Reopen it from
+   the tray, then quit from the tray.
+3. Use **Settings** to select the output device, backend, Whisper model,
+   STT language, Claude model, answer mode, user language, font size and
+   opacity. Save, close Settings and reopen it to confirm the values persist.
+   Change font size, opacity and mode while running and confirm they apply
+   immediately. Change language while listening and confirm the pipeline
+   restarts and the transcript display resets. Change device/backend/model and
+   confirm Settings offers a restart; choose No, then Stop and Start to check
+   that the new values apply.
+4. Click Start and play speech or a meeting test recording through the
+   selected Windows output. Check that partial text is replaced (not appended),
+   final text appears in HEARD, the detected question is highlighted, and
+   Claude's answer streams into ANSWER when a valid Anthropic key is configured.
+   Without a Claude key or SDK, confirm transcription and detection still
+   work and ANSWER explains that Claude is disabled. Confirm the timing line
+   appears when an answer completes.
+5. Press Pause and check the status changes, no new speech is transcribed, and
+   the loopback source resumes cleanly. Resume, then try **Force answer** with
+   `Ctrl+Shift+F9` after a final turn; it should answer the latest turn. Use
+   `Ctrl+Shift+F10` during a streaming answer to cancel it. Try Regenerate,
+   Shorter, Longer and Copy, then paste the copied answer into a temporary
+   text field. After detecting several questions, click an earlier one of the
+   latest-three question strips and confirm its saved answer appears; regenerate
+   that selected question and confirm Cancel is enabled only while that
+   question's answer is streaming.
+6. Add a short note using **Notes**, then ask a question that depends on its
+   fact. Confirm the answer uses the note; remove it and confirm the character
+   count updates. Add a `.txt` and `.md` file from outside the repository,
+   then close and reopen Notes to confirm notes are session-only. Try a `.pdf`
+   and confirm the dialog rejects it.
+7. Test the tray's Show/Hide, Start/Stop, Pause/Resume, Notes, Settings and
+   Quit actions. Double-click the tray icon to toggle the overlay. Test
+   `Ctrl+Shift+F8` (toggle), `F9` (force answer), `F10` (cancel), `F11` (copy)
+   and `F12` (pause). If another application owns a combination, confirm its
+   conflict appears in the overlay and the remaining hotkeys still work.
+   `Ctrl+Alt+letter/digit` combinations are rejected to avoid AltGr typing
+   collisions; an empty configured hotkey disables that action.
+8. Leave the selected output silent for at least 20 seconds while listening;
+   confirm the no-system-audio warning appears. Play audio again and confirm
+   it clears. Switch from cloud/auto to local and confirm the local-fallback
+   banner appears when appropriate. Review the overlay while sharing a screen
+   to confirm its contents are visible; use a second monitor if needed.
+9. Run the no-device/no-network scripted demo from the repository root:
+   `python tools\ui_demo.py`. Confirm partial/final transcripts, a detected
+   question, streamed answer text, and the timing line are demonstrated. This
+   is a visual preview only: Start/Stop, Pause and STT switching are disabled
+   because the demo does not open audio or create a live session.
+   Quit, then check `%LOCALAPPDATA%\MeetingCopilot\ui-settings.json`: it may
+   contain only geometry and validated setting overrides, never keys, notes,
+   transcripts or answers.
+
+Headless config/startup and optional-import behavior remains covered by
+`python -m pytest -q`; UI widget interaction and WASAPI/Win32 hotkey behavior
+must be manually verified on the target Windows 10 machine.
+
 ## Deepgram streaming transcription (M2)
 
 Install the cloud extra:
@@ -342,10 +447,12 @@ from other applications, to Deepgram as a third party. Participant consent may
 be required by local law or organizational policy. API keys, audio, transcript
 text, and raw server messages are not written to application logs.
 
-The STT manager exposes `switch_backend("local")` and
-`switch_backend("deepgram")` for application integrations. There is no UI or
-hotkey for switching yet. A manual switch to Deepgram is allowed even after
-the soft budget is reached and is reported as an override.
+The overlay's **STT** button switches between local Whisper and Deepgram while
+a listening session is active. When idle, use **Settings** to choose the
+backend that will be selected at the next Start. Switching to Deepgram requires
+the cloud extra and API key; captured audio is sent to Deepgram. A manual switch
+to Deepgram is allowed even after the soft budget is reached and is reported as
+an override.
 
 The manager counts audio seconds successfully sent to Deepgram (including
 silence), not wall-clock time or frames merely offered to the provider. It
@@ -370,8 +477,8 @@ command is run. An explicit path can be supplied to `load_config(path)` for
 tools and tests. Missing files raise a clear configuration error.
 
 Unknown configuration keys are rejected. Expected enum values and field names
-appear in validation messages. Keep API keys and other secrets in `.env` or
-the future Credential Manager integration; never put secrets in
+appear in validation messages. Keep API keys and other secrets in `.env`,
+environment variables, or Windows Credential Manager; never put secrets in
 `config.toml`. The optional `stt.deepgram_url` key defaults to
 `wss://api.eu.deepgram.com/v1/listen` and must use `wss://`. The
 `.env.example` file contains placeholders only.

@@ -1,6 +1,7 @@
 """Typed TOML configuration loading and validation."""
 
 from pathlib import Path
+import re
 from typing import Literal
 import tomllib
 
@@ -74,6 +75,54 @@ class UiSettings(BaseModel):
 
     opacity: float = Field(gt=0, le=1)
     font_size: int = Field(gt=0, le=72)
+    hotkeys: "HotkeySettings" = Field(default_factory=lambda: HotkeySettings())
+
+
+_HOTKEY_NAMES = (
+    "toggle_overlay",
+    "force_answer",
+    "cancel_answer",
+    "copy_answer",
+    "pause",
+)
+
+
+class HotkeySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    toggle_overlay: str = "ctrl+shift+f8"
+    force_answer: str = "ctrl+shift+f9"
+    cancel_answer: str = "ctrl+shift+f10"
+    copy_answer: str = "ctrl+shift+f11"
+    pause: str = "ctrl+shift+f12"
+
+    @field_validator(*_HOTKEY_NAMES)
+    @classmethod
+    def validate_hotkey(cls, value: str) -> str:
+        if value == "":
+            return value
+        parts = value.split("+")
+        modifiers = {"ctrl", "alt", "shift", "win"}
+        if (
+            value != value.lower()
+            or len(parts) != len(set(parts))
+            or any(not part for part in parts)
+        ):
+            raise ValueError("hotkeys must be lowercase and contain no duplicates")
+        keys = [part for part in parts if part not in modifiers]
+        if len(keys) != 1 or not modifiers.intersection(parts):
+            raise ValueError("hotkey requires a modifier and exactly one key")
+        key = keys[0]
+        if not (
+            re.fullmatch(r"[a-z0-9]", key)
+            or re.fullmatch(r"f(?:[1-9]|1[0-9]|2[0-4])", key)
+            or key == "space"
+        ):
+            raise ValueError("hotkey key must be a-z, 0-9, f1-f24, or space")
+        if "ctrl" in parts and "alt" in parts and re.fullmatch(r"[a-z0-9]", key):
+            raise ValueError("ctrl+alt+letter/digit hotkeys conflict with AltGr")
+        return value
+
 
 
 class AppConfig(BaseModel):

@@ -123,3 +123,20 @@ def test_deepgram_url_must_use_wss(tmp_path):
 
     with pytest.raises(ConfigError, match="deepgram_url must start with wss://"):
         load_config(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    "hotkey",
+    ["ctrl+alt+a", "ctrl+shift+esc", "ctrl+f25", "ctrl++f8", "CTRL+SHIFT+F8"],
+)
+def test_invalid_global_hotkey_is_rejected(tmp_path, hotkey):
+    text = VALID_CONFIG + f'\n[ui.hotkeys]\ntoggle_overlay = "{hotkey}"\n'
+
+    with pytest.raises(ConfigError, match="hotkeys"):
+        load_config(write_config(tmp_path, text))
+
+
+def test_empty_hotkey_disables_binding(tmp_path):
+    text = VALID_CONFIG + '\n[ui.hotkeys]\ntoggle_overlay = ""\n'
+
+    assert load_config(write_config(tmp_path, text)).ui.hotkeys.toggle_overlay == ""

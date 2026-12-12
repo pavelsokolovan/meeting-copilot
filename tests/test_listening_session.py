@@ -1,0 +1,107 @@
+import asyncio
+from pathlib import Path
+import threading
+
+import pytest
+
+from copilot.audio.devices import LoopbackDevice
+from copilot.config import load_config
+from copilot.event_bus import EventBus
+from copilot.events import StatusChanged
+from copilot.llm.session_context import SessionContext
+from copilot.session import ListeningSession
+
+
+class FakeSource:
+    sample_rate = 16_000
+
+    def __init__(self):
+        self.started = threading.Event()
+        self.stopped = threading.Event()
+        self.frame = b"\x01" * 640
+
+    def start(self):
+        self.stopped.clear()
+        self.started.set()
+
+    def stop(self):
+        self.stopped.set()
+
+    async def frames(self):
+        while not self.stopped.is_set():
+            yield self.frame
+            await asyncio.sleep(0.005)
+
+
+class FakeManager:
+    lossless = False
+
+    def __init__(self):
+        self.frames = []
+        self.stopped = False
+        self.aborted = False
+        self.active_backend = "local"
+
+    async def start(self, language):
+        self.language = language
+
+    async def push(self, frame):
+        self.frames.append(frame)
+
+    async def stop(self):
+        self.stopped = True
+
+    async def abort(self):
+        self.aborted = True
+
+
+@pytest.mark.asyncio
+async def test_listening_session_starts_pauses_resumes_and_stops(monkeypatch):
+    monkeypatch.setattr("copilot.session.get_anthropic_api_key", lambda _path: None)
+    bus = EventBus()
+    statuses = []
+    bus.subscribe(StatusChanged, statuses.append)
+    source = FakeSource()
+    manager = FakeManager()
+    devices = [
+        LoopbackDevice(1, "Speakers", "WASAPI", 2, 48_000, is_default=True)
+    ]
+    config_path = Path(__file__).resolve().parents[1] / "config.toml"
+    session = ListeningSession(
+        load_config(config_path),
+        str(config_path),
+        bus,
+        SessionContext(),
+        audio_source_factory=lambda _device: source,
+        manager_factory=lambda *_args, **_kwargs: manager,
+        device_enumerator=lambda: devices,
+    )
+
+    await session.start()
+    assert await asyncio.to_thread(source.started.wait, 1)
+    assert [event.state for event in statuses if event.component == "session"] == [
+        "starting",
+        "listening",
+    ]
+    assert any(event.state == "disabled" for event in statuses if event.component == "llm")
+
+    session.pause()
+    deadline = asyncio.get_running_loop().time() + 2
+    while manager.frames.count(bytes(640)) < 60:
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(0.01)
+    flushed_count = len(manager.frames)
+    await asyncio.sleep(0.08)
+    assert len(manager.frames) == flushed_count
+
+    session.resume()
+    deadline = asyncio.get_running_loop().time() + 1
+    while len(manager.frames) == flushed_count:
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(0.01)
+    assert manager.frames[-1] == source.frame
+
+    await session.stop()
+    assert manager.stopped
+    assert not manager.aborted
+    assert statuses[-1] == StatusChanged("session", "idle", "")

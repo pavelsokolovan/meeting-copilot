@@ -37,6 +37,10 @@ llm = [
     "anthropic>=2.20,<3",
     "python-dotenv>=1.0",
 ]
+ui = [
+    "PySide6>=6.7,<7",
+    "keyring>=25",
+]
 
 [tool.setuptools.dynamic]
 version = { attr = "copilot.__version__" }

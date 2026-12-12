@@ -76,6 +76,7 @@ class AnswerService:
         self._active: _AnswerRun | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._last_input: _AnswerInput | None = None
+        self._question_inputs: dict[str, _AnswerInput] = {}
         self._documents: tuple[ContextDocument, ...] = ()
         self._started = False
         self._closed = False
@@ -113,6 +114,11 @@ class AnswerService:
             prompt=self.prompts,
             received_at=self._clock(),
         )
+        question_key = str(question.question_id)
+        with self._state_lock:
+            self._question_inputs[question_key] = answer_input
+            while len(self._question_inputs) > 3:
+                self._question_inputs.pop(next(iter(self._question_inputs)))
         loop = self._loop
         if loop is None or self._closed:
             return
@@ -132,6 +138,12 @@ class AnswerService:
             user_language=self.settings.user_language,
             style=style,
         )
+
+    def set_prompt(self, prompt: ModePrompt) -> None:
+        self.prompts = prompt
+
+    def set_documents(self, documents: tuple[ContextDocument, ...]) -> None:
+        self._documents = tuple(documents)
 
     def _accept_question(self, answer_input: _AnswerInput, style: _Style) -> None:
         if self._closed:
@@ -275,28 +287,51 @@ class AnswerService:
         self.bus.publish(ErrorEvent("llm", message, True))
         self._finish_aborted(run, "failed")
 
-    def cancel(self) -> None:
+    def cancel(self, question_id: str | int | None = None) -> bool:
         loop = self._loop
         if loop is None or self._closed:
-            return
+            return False
+        key = str(question_id) if question_id is not None else None
         if threading.get_ident() == self._loop_thread:
-            self._abort_active("cancelled")
+            return self._cancel_active(key)
         elif loop.is_running():
-            loop.call_soon_threadsafe(self._abort_active, "cancelled")
+            loop.call_soon_threadsafe(self._cancel_active, key)
+            return True
+        return False
 
-    def regenerate(self, style: _Style = "same") -> bool:
+    def _cancel_active(self, question_id: str | None) -> bool:
+        active = self._active
+        if active is None:
+            return False
+        if (
+            question_id is not None
+            and str(active.answer_input.question.question_id) != question_id
+        ):
+            return False
+        self._finish_aborted(active, "cancelled")
+        return True
+
+    def regenerate(
+        self,
+        style: _Style = "same",
+        question_id: str | int | None = None,
+    ) -> bool:
         if style not in {"same", "shorter", "longer"}:
             raise ValueError(f"Unsupported regeneration style: {style}")
         with self._state_lock:
-            answer_input = self._last_input
+            answer_input = (
+                self._question_inputs.get(str(question_id))
+                if question_id is not None
+                else self._last_input
+            )
             loop = self._loop
             if answer_input is None or loop is None or self._closed:
                 return False
             regenerated = _AnswerInput(
                 question=answer_input.question,
                 history=answer_input.history,
-                documents=answer_input.documents,
-                prompt=answer_input.prompt,
+                documents=self._documents,
+                prompt=self.prompts,
                 received_at=self._clock(),
             )
         if threading.get_ident() == self._loop_thread:

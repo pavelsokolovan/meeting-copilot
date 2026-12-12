@@ -62,5 +62,12 @@ class SessionContext:
         self._documents.clear()
         self._size_chars = 0
 
+    def remove(self, index: int) -> ContextDocument:
+        if not 0 <= index < len(self._documents):
+            raise IndexError("session context document index is out of range")
+        document = self._documents.pop(index)
+        self._size_chars -= len(document.text)
+        return document
+
     def documents(self) -> tuple[ContextDocument, ...]:
         return tuple(self._documents)

@@ -89,3 +89,43 @@ def test_write_error_is_reported_and_does_not_replace_existing_file(
 
     assert path.read_text(encoding="utf-8") == "original"
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_transient_windows_file_lock_retries_atomic_replace(tmp_path, monkeypatch):
+    path = tmp_path / "usage.json"
+    original_replace = type(path).replace
+    attempts = []
+
+    def fail_twice(source, target):
+        attempts.append(target)
+        if len(attempts) < 3:
+            error = OSError("sharing violation")
+            error.winerror = 32
+            raise error
+        return original_replace(source, target)
+
+    monkeypatch.setattr(type(path), "replace", fail_twice)
+    store = DeepgramUsageStore(path, clock=fixed_clock)
+
+    store.save(8.0)
+
+    assert len(attempts) == 3
+    assert store.load() == 8.0
+
+
+def test_persistent_windows_file_lock_reports_actionable_reason(
+    tmp_path,
+    monkeypatch,
+):
+    path = tmp_path / "usage.json"
+
+    def fail_replace(source, target):
+        error = OSError("sharing violation")
+        error.winerror = 32
+        raise error
+
+    monkeypatch.setattr(type(path), "replace", fail_replace)
+    with pytest.raises(UsageLedgerError, match="file is in use"):
+        DeepgramUsageStore(path, clock=fixed_clock).save(5.0)
+
+    assert list(tmp_path.iterdir()) == []

@@ -186,6 +186,13 @@ class STTManager:
             self._publish_selected(name, reason)
             if name == "local":
                 await self._start_initial_provider("local")
+                self.event_bus.publish(
+                    StatusChanged(
+                        "stt",
+                        "ready",
+                        f"backend=local; reason={reason}",
+                    )
+                )
                 return
 
             try:
@@ -223,6 +230,13 @@ class STTManager:
                 )
                 return
             self._started = True
+            self.event_bus.publish(
+                StatusChanged(
+                    "stt",
+                    "ready",
+                    f"backend=deepgram; reason={reason}",
+                )
+            )
 
     async def _start_initial_provider(self, name: BackendName) -> None:
         try:

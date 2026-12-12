@@ -1,0 +1,78 @@
+import threading
+from types import SimpleNamespace
+
+from copilot.config import load_config
+from copilot.event_bus import EventBus
+from copilot.runtime import CoreRuntime
+
+
+class FakeSession:
+    def __init__(self, config, config_path, bus, session_context, **kwargs):
+        self.config = config
+        self.manager = None
+        self.pause_called = threading.Event()
+        self.resume_called = threading.Event()
+        self.stopped = False
+        self.aborted = False
+        self.aggregator = SimpleNamespace(trigger_manual=lambda: True)
+        self.service = SimpleNamespace(
+            cancel=lambda _question_id=None: False,
+            regenerate=lambda style, _question_id=None: style == "shorter",
+        )
+
+    async def start(self):
+        self.manager = SimpleNamespace(active_backend="local")
+
+    async def stop(self):
+        self.stopped = True
+        self.manager = None
+
+    async def abort(self):
+        self.aborted = True
+        self.manager = None
+
+    def pause(self):
+        self.pause_called.set()
+        return True
+
+    def resume(self):
+        self.resume_called.set()
+        return True
+
+
+def test_runtime_serializes_commands_on_its_background_loop():
+    sessions = []
+
+    def create_session(*args, **kwargs):
+        session = FakeSession(*args, **kwargs)
+        sessions.append(session)
+        return session
+
+    runtime = CoreRuntime(
+        load_config(),
+        "config.toml",
+        EventBus(),
+        session_factory=create_session,
+    )
+    assert runtime.start_thread()
+    try:
+        runtime.start_listening().result(timeout=2)
+        runtime.start_listening().result(timeout=2)
+        assert len(sessions) == 1
+        assert runtime.active_backend() == "local"
+        assert runtime.force_answer().result(timeout=2)
+        assert runtime.regenerate("shorter").result(timeout=2)
+
+        runtime.pause()
+        assert sessions[0].pause_called.wait(2)
+        assert runtime.pause().result(timeout=2)
+        runtime.resume()
+        assert sessions[0].resume_called.wait(2)
+
+        runtime.restart(language="pl").result(timeout=2)
+        assert sessions[0].stopped
+        assert sessions[1].config.stt.language == "pl"
+        runtime.stop_listening().result(timeout=2)
+        assert sessions[1].stopped
+    finally:
+        assert runtime.shutdown(timeout_s=2)

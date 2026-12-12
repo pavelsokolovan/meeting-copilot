@@ -30,3 +30,11 @@ user_language = "en"
 [ui]
 opacity = 0.9
 font_size = 16
+
+[ui.hotkeys]
+# Leave a value empty ("") to disable that global hotkey.
+toggle_overlay = "ctrl+shift+f8"
+force_answer = "ctrl+shift+f9"
+cancel_answer = "ctrl+shift+f10"
+copy_answer = "ctrl+shift+f11"
+pause = "ctrl+shift+f12"

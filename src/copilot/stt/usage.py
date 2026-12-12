@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
+import errno
 import json
 import math
 import os
 from pathlib import Path
 import tempfile
-from collections.abc import Callable
+import time
 
 from .base import STTBackendError
 
@@ -98,17 +100,59 @@ class DeepgramUsageStore:
                 json.dump(payload, temporary, separators=(",", ":"), allow_nan=False)
                 temporary.flush()
                 os.fsync(temporary.fileno())
-            temporary_path.replace(self.path)
-        except OSError:
+            _replace_with_retry(temporary_path, self.path)
+        except OSError as error:
             if temporary_path is not None:
                 try:
                     temporary_path.unlink(missing_ok=True)
                 except OSError:
                     pass
             raise UsageLedgerError(
-                "Deepgram usage ledger could not be saved; cloud STT was stopped "
-                "to avoid losing usage accounting."
+                "Deepgram usage ledger could not be saved "
+                f"({_save_error_detail(error)}); cloud STT was stopped to avoid "
+                "losing usage accounting."
             ) from None
+
+
+def _replace_with_retry(source: Path, target: Path) -> None:
+    delays = (0.03, 0.08, 0.18)
+    for attempt in range(len(delays) + 1):
+        try:
+            source.replace(target)
+            return
+        except OSError as error:
+            if (
+                not _is_retryable_windows_replace_error(error)
+                or attempt == len(delays)
+            ):
+                raise
+            time.sleep(delays[attempt])
+
+
+def _is_retryable_windows_replace_error(error: OSError) -> bool:
+    windows_error = getattr(error, "winerror", None)
+    if windows_error is not None:
+        return windows_error in {5, 32, 33}
+    return os.name == "nt" and error.errno in {errno.EACCES, errno.EPERM}
+
+
+def _save_error_detail(error: OSError) -> str:
+    windows_error = getattr(error, "winerror", None)
+    if windows_error == 32:
+        return "file is in use by another process (Windows error 32)"
+    if windows_error == 33:
+        return "file is locked by another process (Windows error 33)"
+    if windows_error == 5:
+        return "access denied (Windows error 5)"
+    if error.errno in {errno.EACCES, errno.EPERM}:
+        return "access denied"
+    if error.errno == errno.ENOSPC:
+        return "disk is full"
+    if windows_error is not None:
+        return f"Windows error {windows_error}"
+    if error.errno is not None:
+        return f"operating-system error {error.errno}"
+    return "I/O error"
 
 
 def _is_finite_number(value: int | float) -> bool:

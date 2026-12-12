@@ -9,6 +9,8 @@ QuestionReason = Literal["punctuation", "keyword", "manual", "all"]
 
 @dataclass(frozen=True, slots=True)
 class AudioLevel:
+    """Audio RMS normalized to the inclusive 0.0–1.0 PCM16 range."""
+
     rms: float
 
 

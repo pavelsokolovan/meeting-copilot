@@ -74,3 +74,17 @@ def test_clear_and_document_snapshot_are_independent():
     assert [document.text for document in snapshot] == ["one"]
     assert context.documents() == ()
     assert context.size_chars == 0
+
+
+def test_remove_updates_size_and_rejects_bad_indices():
+    context = SessionContext()
+    context.add_text("first")
+    context.add_text("second")
+
+    removed = context.remove(0)
+
+    assert removed.text == "first"
+    assert context.documents()[0].text == "second"
+    assert context.size_chars == len("second")
+    with pytest.raises(IndexError):
+        context.remove(4)

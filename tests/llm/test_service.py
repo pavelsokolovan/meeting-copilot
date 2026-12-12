@@ -19,7 +19,7 @@ from copilot.llm.client import Completion, LLMError, TextDelta
 from copilot.llm.context import ConversationContext
 from copilot.llm.prompts import ModePrompt
 from copilot.llm.service import AnswerService
-from copilot.llm.session_context import SessionContext
+from copilot.llm.session_context import ContextDocument, SessionContext
 
 
 class FakeClient:
@@ -247,6 +247,67 @@ async def test_regenerate_reuses_question_and_history_with_style_and_close_abort
     assert client.requests[1].max_tokens == 600
     await service.close()
     assert client.closed
+
+
+@pytest.mark.asyncio
+async def test_regenerate_uses_current_prompt_and_document_snapshot():
+    script = stream_items(TextDelta("answer"), Completion("end_turn"))
+    bus, context, client, service, events = make_service([script, script])
+    question(bus, context)
+    await service.drain()
+
+    service.set_prompt(ModePrompt("notes", "Use the updated mode."))
+    service.set_documents((ContextDocument("reference.md", "Current reference."),))
+    assert service.regenerate()
+    await service.drain()
+
+    assert "Answer from notes." in client.requests[0].system_prefix
+    assert "Use the updated mode." in client.requests[1].system_prefix
+    assert "Current reference." in client.requests[1].system_prefix
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_regenerate_and_cancel_target_a_selected_recent_question():
+    old_stream = stream_items(TextDelta("old"), Completion("end_turn"))
+    current_stream = stream_items(TextDelta("current"), Completion("end_turn"))
+    bus, context, client, service, events = make_service(
+        [old_stream, current_stream, current_stream]
+    )
+    question(bus, context, question_id=1, turn_id=2, text="Older question?")
+    await service.drain()
+    question(bus, context, question_id=2, turn_id=3, text="Current question?")
+    await service.drain()
+
+    assert service.regenerate("shorter", question_id=1)
+    await service.drain()
+
+    assert "Older question?" in client.requests[-1].user_text
+    assert "At most 2 bullets" in client.requests[-1].user_text
+    assert service.cancel(question_id=1) is False
+    assert service.cancel(question_id=2) is False
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_only_aborts_the_requested_active_answer():
+    entered = asyncio.Event()
+
+    async def waiting_stream():
+        entered.set()
+        await asyncio.Event().wait()
+        yield TextDelta("unreachable")
+
+    bus, context, client, service, events = make_service([waiting_stream])
+    question(bus, context, question_id=7, turn_id=8)
+    await entered.wait()
+
+    assert service.cancel(question_id=6) is False
+    assert service.cancel(question_id=7) is True
+    await service.drain()
+
+    assert AnswerAborted("7", "cancelled") in events
+    await service.close()
 
 
 @pytest.mark.asyncio

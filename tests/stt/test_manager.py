@@ -159,6 +159,26 @@ async def test_auto_selects_local_when_cloud_is_not_usable(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("backend_name", ["local", "deepgram"])
+async def test_start_publishes_ready_after_active_backend_is_set(
+    tmp_path,
+    backend_name,
+):
+    manager, _ = make_manager(tmp_path, mode=backend_name)
+    statuses = []
+    manager.event_bus.subscribe(StatusChanged, statuses.append)
+
+    await manager.start("en")
+
+    assert manager.active_backend == backend_name
+    assert any(
+        event.state == "ready" and f"backend={backend_name};" in event.detail
+        for event in statuses
+    )
+    await manager.stop()
+
+
+@pytest.mark.asyncio
 async def test_explicit_deepgram_requires_key_and_cloud_extra(tmp_path):
     manager, created = make_manager(
         tmp_path,
