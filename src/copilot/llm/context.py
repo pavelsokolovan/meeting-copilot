@@ -61,6 +61,13 @@ class ConversationContext:
             selected.pop(0)
         return tuple(selected)
 
+    def recent_turns(self, limit: int) -> tuple[ContextTurn, ...]:
+        if limit < 0:
+            raise ValueError("limit must be non-negative")
+        if limit == 0:
+            return ()
+        return tuple(sorted(self._turns, key=lambda turn: turn.turn_id)[-limit:])
+
     @staticmethod
     def render(turns: tuple[ContextTurn, ...] | list[ContextTurn]) -> str:
         return "\n".join(f"{turn.speaker}: {turn.text}" for turn in turns)

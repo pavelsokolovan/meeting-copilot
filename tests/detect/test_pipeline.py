@@ -6,7 +6,14 @@ import pytest
 from copilot.detect import pipeline as pipeline_module
 from copilot.detect.pipeline import TurnAggregator
 from copilot.event_bus import EventBus
-from copilot.events import ErrorEvent, QuestionDetected, StatusChanged, TranscriptFinal
+from copilot.events import (
+    ErrorEvent,
+    ManualAskRejected,
+    QuestionDetected,
+    StatusChanged,
+    TranscriptFinal,
+    TurnCommitted,
+)
 from copilot.llm.context import ConversationContext
 
 
@@ -147,6 +154,24 @@ async def test_non_question_waits_for_window_and_close_flushes_pending_turn():
 
 
 @pytest.mark.asyncio
+async def test_reset_clears_history_and_pending_turn_but_keeps_aggregator_running():
+    aggregator, bus, context, _, scheduler, questions, _, _ = create_aggregator()
+    bus.publish(final("Old unfinished turn", 0, 1))
+
+    aggregator.reset()
+    scheduler.advance(1.5)
+
+    assert context.history_before(100) == ()
+    assert questions == []
+    bus.publish(final("What happens next?", 2, 3))
+    assert [question.text for question in questions] == ["What happens next?"]
+    assert [turn.text for turn in context.history_before(100)] == [
+        "What happens next?"
+    ]
+    aggregator.close()
+
+
+@pytest.mark.asyncio
 async def test_manual_trigger_without_speech_and_manual_gate_bypass():
     aggregator, bus, _, _, _, questions, _, _ = create_aggregator()
     assert not aggregator.trigger_manual()
@@ -274,3 +299,82 @@ async def test_manual_trigger_can_be_called_from_another_thread():
     await asyncio.sleep(0)
     assert [question.reason for question in questions] == ["manual"]
     aggregator.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_text_excludes_source_turn_ids_and_publishes_row_outcomes():
+    aggregator, bus, context, _, scheduler, questions, _, _ = create_aggregator()
+    committed = []
+    bus.subscribe(TurnCommitted, committed.append)
+    bus.publish(final("What is the launch date?", 0, 1))
+    source_id = questions[-1].turn_id
+
+    assert aggregator.ask_text(
+        "launch date",
+        "en",
+        source_turn_ids=(source_id,),
+    )
+    manual = questions[-1]
+    assert manual.reason == "manual"
+    assert manual.text == "launch date"
+    assert manual.exclude_turn_ids == (source_id,)
+    assert source_id in {
+        turn.turn_id for turn in context.history_before(manual.turn_id)
+    }
+
+    bus.publish(final("This is an ordinary statement.", 2, 3))
+    scheduler.advance(1.5)
+    assert [item.outcome for item in committed] == [
+        "question",
+        "manual",
+        "dropped",
+    ]
+    aggregator.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_ask_rejections_are_published_for_each_invalid_state():
+    bus = EventBus()
+    rejected = []
+    bus.subscribe(ManualAskRejected, rejected.append)
+    aggregator = TurnAggregator(
+        bus,
+        language="en",
+        mode="questions",
+        merge_window_s=1.5,
+        context=ConversationContext(6),
+        clock=FakeClock(),
+        scheduler=FakeScheduler(FakeClock()),
+    )
+    assert not aggregator.trigger_manual()
+    aggregator.start()
+    assert aggregator.ask_turns((42,))
+    assert aggregator.ask_text("   ")
+    aggregator.close()
+    assert not aggregator.ask_text("not running")
+
+    assert [event.reason for event in rejected] == [
+        "not_running",
+        "no_them_turn",
+        "empty_text",
+        "not_running",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_llm_gate_turn_is_reported_as_unclear(monkeypatch):
+    from types import SimpleNamespace
+
+    aggregator, bus, _, _, _, questions, _, _ = create_aggregator()
+    committed = []
+    bus.subscribe(TurnCommitted, committed.append)
+    monkeypatch.setattr(
+        pipeline_module,
+        "classify",
+        lambda text, lang, mode: SimpleNamespace(reason="llm_gate"),
+    )
+    bus.publish(final("An ambiguous sentence", 0, 1))
+    aggregator.close()
+
+    assert [turn.outcome for turn in committed] == ["unclear"]
+    assert questions[-1].reason == "llm_gate"

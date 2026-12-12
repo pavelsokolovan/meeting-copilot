@@ -140,3 +140,34 @@ def test_empty_hotkey_disables_binding(tmp_path):
     text = VALID_CONFIG + '\n[ui.hotkeys]\ntoggle_overlay = ""\n'
 
     assert load_config(write_config(tmp_path, text)).ui.hotkeys.toggle_overlay == ""
+
+
+def test_manual_hotkeys_accept_ctrl_alt_defaults_and_custom_keys(tmp_path):
+    text = VALID_CONFIG + '\n[hotkeys]\nask_last_one = "ctrl+alt+q"\n'
+
+    config = load_config(write_config(tmp_path, text))
+
+    assert config.hotkeys.ask_last_one == "ctrl+alt+q"
+    assert config.hotkeys.ask_selected == "ctrl+alt+s"
+
+
+def test_duplicate_manual_hotkeys_name_the_conflicting_actions(tmp_path):
+    text = (
+        VALID_CONFIG
+        + '\n[hotkeys]\nask_last_one = "ctrl+alt+q"\n'
+        'ask_last = "ctrl+alt+q"\n'
+    )
+
+    with pytest.raises(ConfigError, match="ask_last"):
+        load_config(write_config(tmp_path, text))
+
+
+def test_duplicate_manual_hotkey_is_detected_even_when_modifier_order_differs(tmp_path):
+    text = (
+        VALID_CONFIG
+        + '\n[hotkeys]\nask_last_one = "ctrl+alt+q"\n'
+        'ask_last = "alt+ctrl+q"\n'
+    )
+
+    with pytest.raises(ConfigError, match="duplicates"):
+        load_config(write_config(tmp_path, text))

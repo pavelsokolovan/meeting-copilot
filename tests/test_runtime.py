@@ -3,17 +3,21 @@ from types import SimpleNamespace
 
 from copilot.config import load_config
 from copilot.event_bus import EventBus
+from copilot.events import SessionCleared
+from copilot.llm.session_context import SessionContext
 from copilot.runtime import CoreRuntime
 
 
 class FakeSession:
     def __init__(self, config, config_path, bus, session_context, **kwargs):
         self.config = config
+        self.session_context = session_context
         self.manager = None
         self.pause_called = threading.Event()
         self.resume_called = threading.Event()
         self.stopped = False
         self.aborted = False
+        self.cleared = False
         self.aggregator = SimpleNamespace(trigger_manual=lambda: True)
         self.service = SimpleNamespace(
             cancel=lambda _question_id=None: False,
@@ -30,6 +34,10 @@ class FakeSession:
     async def abort(self):
         self.aborted = True
         self.manager = None
+
+    def clear_session(self):
+        self.cleared = True
+        self.session_context.clear()
 
     def pause(self):
         self.pause_called.set()
@@ -74,5 +82,37 @@ def test_runtime_serializes_commands_on_its_background_loop():
         assert sessions[1].config.stt.language == "pl"
         runtime.stop_listening().result(timeout=2)
         assert sessions[1].stopped
+    finally:
+        assert runtime.shutdown(timeout_s=2)
+
+
+def test_clear_session_resets_active_session_and_publishes_confirmation_event():
+    sessions = []
+    context = SessionContext()
+    context.add_text("Session-only reference")
+    bus = EventBus()
+    cleared = []
+    bus.subscribe(SessionCleared, cleared.append)
+
+    def create_session(*args, **kwargs):
+        session = FakeSession(*args, **kwargs)
+        sessions.append(session)
+        return session
+
+    runtime = CoreRuntime(
+        load_config(),
+        "config.toml",
+        bus,
+        context,
+        session_factory=create_session,
+    )
+    assert runtime.start_thread()
+    try:
+        runtime.start_listening().result(timeout=2)
+        runtime.clear_session().result(timeout=2)
+
+        assert sessions[0].cleared
+        assert context.documents() == ()
+        assert len(cleared) == 1
     finally:
         assert runtime.shutdown(timeout_s=2)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 import logging
+from pathlib import Path
 import threading
 
 from .audio.base import AUDIO_FRAME_BYTES, AUDIO_FRAME_DURATION_MS, AudioSource
@@ -26,6 +27,7 @@ from .llm.context import ConversationContext
 from .llm.prompts import ModePrompt, PromptError, load_prompt
 from .llm.service import AnswerService
 from .llm.session_context import ContextDocument, SessionContext
+from .manual import MissRecorder
 from .secrets import get_anthropic_api_key
 from .stt.base import STTBackendError
 from .stt.manager import STTManager
@@ -131,6 +133,7 @@ class ListeningSession:
         self._pump_task: asyncio.Task[None] | None = None
         self._stop_lock = asyncio.Lock()
         self._gate_subscribed = False
+        self.miss_recorder: MissRecorder | None = None
 
     async def start(self) -> None:
         self.bus.publish(StatusChanged("session", "starting", ""))
@@ -142,6 +145,7 @@ class ListeningSession:
                 language=self.config.stt.language,
                 mode=self.config.detect.mode,
                 merge_window_s=self.config.detect.merge_window_s,
+                retain_turns=self.config.detect.retain_turns,
                 context=context,
             )
             self.manager = self.manager_factory(
@@ -160,6 +164,12 @@ class ListeningSession:
             await self.manager.start(self.config.stt.language)
             self._subscribe_answer_gate()
             self.aggregator.start()
+            self.miss_recorder = MissRecorder(
+                self.bus,
+                Path(self.config_path).resolve().parent / "local" / "misses.jsonl",
+                enabled=self.config.detect.record_misses,
+                transcript_logging_allowed=self.config.privacy.allow_transcript_logging,
+            )
             if self.service is not None:
                 self.service.start()
             self._pump_task = asyncio.create_task(self._run_pump())
@@ -295,6 +305,9 @@ class ListeningSession:
         if self.aggregator is not None:
             self.aggregator.close()
             self.aggregator = None
+        if self.miss_recorder is not None:
+            self.miss_recorder.close()
+            self.miss_recorder = None
         if self._gate_subscribed:
             self.bus.unsubscribe(AnswerStarted, self._answer_started)
             self.bus.unsubscribe(AnswerDone, self._answer_done)
@@ -348,6 +361,15 @@ class ListeningSession:
         self.controlled.resume()
         self.bus.publish(StatusChanged("session", "listening", ""))
         return True
+
+    def clear_session(self) -> None:
+        self.session_context.clear()
+        if self.aggregator is not None:
+            self.aggregator.reset()
+        if self.service is not None:
+            self.service.reset()
+        if self.miss_recorder is not None:
+            self.miss_recorder.clear()
 
     def set_documents(self, documents: tuple[ContextDocument, ...]) -> None:
         if self.service is not None:

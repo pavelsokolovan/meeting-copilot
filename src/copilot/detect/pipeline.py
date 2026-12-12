@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import logging
 import re
@@ -14,10 +15,12 @@ from typing import Protocol
 from ..event_bus import EventBus
 from ..events import (
     ErrorEvent,
+    ManualAskRejected,
     QuestionDetected,
     QuestionReason,
     StatusChanged,
     TranscriptFinal,
+    TurnCommitted,
 )
 from ..llm.context import ConversationContext, ContextTurn
 from .question import classify, ends_with_question_mark, has_words
@@ -70,6 +73,7 @@ class TurnAggregator:
         mode: str,
         merge_window_s: float,
         context: ConversationContext,
+        retain_turns: int = 20,
         clock=time.monotonic,
         scheduler: Scheduler | None = None,
         on_turn: Callable[[ContextTurn, QuestionDetected | None], None] | None = None,
@@ -80,11 +84,14 @@ class TurnAggregator:
             raise ValueError(f"Unsupported detection mode: {mode}")
         if merge_window_s <= 0:
             raise ValueError("merge_window_s must be greater than zero")
+        if retain_turns < 1:
+            raise ValueError("retain_turns must be at least one")
         self.bus = bus
         self.language = language
         self.mode = mode
         self.merge_window_s = merge_window_s
         self.context = context
+        self.retain_turns = retain_turns
         self.on_turn = on_turn
         self._clock = clock
         self._scheduler: Scheduler | None = scheduler
@@ -95,6 +102,9 @@ class TurnAggregator:
         self._timer: TimerHandle | None = None
         self._last_turn: ContextTurn | None = None
         self._last_turn_lang = language
+        self._turn_languages: dict[int, str] = {}
+        self._manual_turn_ids: set[int] = set()
+        self._turns: deque[ContextTurn] = deque(maxlen=retain_turns)
         self._turn_id = 0
         self._question_id = 0
         self._active_question_id: int | str | None = None
@@ -103,7 +113,13 @@ class TurnAggregator:
         self._started = False
         self._closed = False
         self._counts = {"detected": 0, "suppressed": 0, "manual": 0, "dropped": 0}
-        self._reasons = {"punctuation": 0, "keyword": 0, "all": 0, "manual": 0}
+        self._reasons = {
+            "punctuation": 0,
+            "keyword": 0,
+            "all": 0,
+            "llm_gate": 0,
+            "manual": 0,
+        }
 
     def start(self) -> None:
         with self._lock:
@@ -226,6 +242,9 @@ class TurnAggregator:
         with self._lock:
             self._last_turn = turn
             self._last_turn_lang = pending.lang
+            self._turn_languages[turn.turn_id] = pending.lang
+            self._turns.append(turn)
+            self._trim_turn_tracking_locked()
 
         wait_s = max(0.0, self._clock() - pending.arrival)
         if manual:
@@ -236,7 +255,7 @@ class TurnAggregator:
                 wait_s,
                 pending.lang,
             )
-            self._report_turn(turn, question)
+            self._report_turn(turn, question, pending.lang)
             return turn
 
         try:
@@ -246,12 +265,12 @@ class TurnAggregator:
             self.bus.publish(
                 ErrorEvent("detect", "Question classification failed.", True)
             )
-            self._report_turn(turn, None)
+            self._report_turn(turn, None, pending.lang)
             return turn
         if result is None:
             with self._lock:
                 self._counts["dropped"] += 1
-            self._report_turn(turn, None)
+            self._report_turn(turn, None, pending.lang)
             return turn
         question = self._emit(
             turn,
@@ -260,7 +279,7 @@ class TurnAggregator:
             wait_s,
             pending.lang,
         )
-        self._report_turn(turn, question)
+        self._report_turn(turn, question, pending.lang)
         return turn
 
     def _emit(
@@ -270,6 +289,7 @@ class TurnAggregator:
         t_final: float,
         wait_s: float,
         lang: str,
+        exclude_turn_ids: tuple[int, ...] = (),
     ) -> QuestionDetected | None:
         with self._lock:
             if (
@@ -302,6 +322,7 @@ class TurnAggregator:
             t_start=turn.t_start,
             t_end=turn.t_end,
             lang=lang,
+            exclude_turn_ids=exclude_turn_ids,
         )
         self.bus.publish(question)
         now = self._clock()
@@ -318,19 +339,42 @@ class TurnAggregator:
         self,
         turn: ContextTurn,
         question: QuestionDetected | None,
+        lang: str,
     ) -> None:
+        outcome = (
+            "manual"
+            if question is not None and question.reason == "manual"
+            else "unclear"
+            if question is not None and question.reason == "llm_gate"
+            else "question"
+            if question is not None
+            else "dropped"
+        )
+        self.bus.publish(
+            TurnCommitted(
+                turn_id=turn.turn_id,
+                text=turn.text,
+                lang=lang,
+                t_start=turn.t_start,
+                t_end=turn.t_end,
+                outcome=outcome,
+            )
+        )
         if self.on_turn is not None:
             self.on_turn(turn, question)
 
     def trigger_manual(self) -> bool:
         loop = self._loop
         if loop is None:
+            self.bus.publish(ManualAskRejected("not_running"))
             return False
         with self._lock:
             if not self._started or self._closed:
+                self.bus.publish(ManualAskRejected("not_running"))
                 return False
             available = self._pending is not None or self._last_turn is not None
         if not available:
+            self.bus.publish(ManualAskRejected("no_turn"))
             return False
         if threading.get_ident() == self._loop_thread:
             self._manual_on_loop()
@@ -354,7 +398,141 @@ class TurnAggregator:
             with self._lock:
                 lang = self._last_turn_lang
             question = self._emit(turn, "manual", self._clock(), 0.0, lang)
-            self._report_turn(turn, question)
+            self._report_turn(turn, question, lang)
+        elif turn is None:
+            self.bus.publish(ManualAskRejected("no_turn"))
+
+    def ask_last(self, n: int, lang: str | None = None) -> bool:
+        if n < 1:
+            self.bus.publish(ManualAskRejected("no_turn"))
+            return False
+        return self._dispatch_manual(lambda: self._ask_last_on_loop(n, lang))
+
+    def _ask_last_on_loop(self, n: int, lang: str | None) -> None:
+        turns = tuple(
+            turn
+            for turn in self._turns
+            if turn.speaker == "THEM" and turn.turn_id not in self._manual_turn_ids
+        )[-n:]
+        if not turns:
+            self.bus.publish(ManualAskRejected("no_turn"))
+            return
+        self._ask_turns_on_loop(tuple(turn.turn_id for turn in turns), lang)
+
+    def ask_turns(
+        self,
+        turn_ids: Sequence[int],
+        lang: str | None = None,
+    ) -> bool:
+        requested = tuple(dict.fromkeys(int(turn_id) for turn_id in turn_ids))
+        return self._dispatch_manual(
+            lambda: self._ask_turns_on_loop(requested, lang)
+        )
+
+    def _ask_turns_on_loop(
+        self,
+        turn_ids: tuple[int, ...],
+        lang: str | None = None,
+    ) -> None:
+        selected = set(turn_ids)
+        turns = tuple(
+            turn
+            for turn in self._turns
+            if turn.turn_id in selected and turn.speaker == "THEM"
+        )
+        if not turns:
+            self.bus.publish(ManualAskRejected("no_them_turn"))
+            return
+        text = " ".join(turn.text for turn in turns)
+        selected_lang = lang or next(
+            (
+                self._turn_languages.get(turn.turn_id)
+                for turn in reversed(turns)
+                if self._turn_languages.get(turn.turn_id)
+            ),
+            self.language,
+        )
+        self._ask_text_on_loop(
+            text,
+            selected_lang,
+            tuple(turn.turn_id for turn in turns),
+        )
+
+    def ask_text(
+        self,
+        text: str,
+        lang: str | None = None,
+        source_turn_ids: tuple[int, ...] | list[int] = (),
+    ) -> bool:
+        clean_text = " ".join(text.split())
+        sources = tuple(dict.fromkeys(int(turn_id) for turn_id in source_turn_ids))
+        return self._dispatch_manual(
+            lambda: self._ask_text_on_loop(clean_text, lang or self.language, sources)
+        )
+
+    def _ask_text_on_loop(
+        self,
+        text: str,
+        lang: str,
+        source_turn_ids: tuple[int, ...],
+    ) -> None:
+        if not has_words(text):
+            self.bus.publish(ManualAskRejected("empty_text"))
+            return
+        with self._lock:
+            if not self._started or self._closed:
+                self.bus.publish(ManualAskRejected("not_running"))
+                return
+            self._turn_id += 1
+            turn_id = self._turn_id
+        now = self._clock()
+        turn = self.context.add_turn(
+            "THEM",
+            text,
+            now,
+            now,
+            turn_id=turn_id,
+        )
+        with self._lock:
+            self._last_turn = turn
+            self._last_turn_lang = lang
+            self._turn_languages[turn.turn_id] = lang
+            self._manual_turn_ids.add(turn.turn_id)
+            self._turns.append(turn)
+            self._trim_turn_tracking_locked()
+        question = self._emit(
+            turn,
+            "manual",
+            now,
+            0.0,
+            lang,
+            tuple(source_turn_ids),
+        )
+        self._report_turn(turn, question, lang)
+
+    def _dispatch_manual(self, action: Callable[[], None]) -> bool:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            self.bus.publish(ManualAskRejected("not_running"))
+            return False
+        with self._lock:
+            if not self._started or self._closed:
+                self.bus.publish(ManualAskRejected("not_running"))
+                return False
+        if threading.get_ident() == self._loop_thread:
+            action()
+        else:
+            loop.call_soon_threadsafe(action)
+        return True
+
+    def _trim_turn_tracking_locked(self) -> None:
+        retained = {turn.turn_id for turn in self._turns}
+        self._turn_languages = {
+            turn_id: lang
+            for turn_id, lang in self._turn_languages.items()
+            if turn_id in retained
+        }
+        self._manual_turn_ids.intersection_update(retained)
 
     def notify_answer_started(self, question_id: int | str) -> None:
         with self._lock:
@@ -375,6 +553,34 @@ class TurnAggregator:
                 self._active_question_text = None
                 if isinstance(question_id, int):
                     self._question_texts.pop(question_id, None)
+
+    def reset(self) -> None:
+        # Keep IDs monotonic so in-flight events cannot collide after reset.
+        with self._lock:
+            self._cancel_timer_locked()
+            self._pending = None
+            self._last_turn = None
+            self._last_turn_lang = self.language
+            self._turn_languages.clear()
+            self._manual_turn_ids.clear()
+            self._turns.clear()
+            self._active_question_id = None
+            self._active_question_text = None
+            self._question_texts.clear()
+            self._counts = {
+                "detected": 0,
+                "suppressed": 0,
+                "manual": 0,
+                "dropped": 0,
+            }
+            self._reasons = {
+                "punctuation": 0,
+                "keyword": 0,
+                "all": 0,
+                "llm_gate": 0,
+                "manual": 0,
+            }
+            self.context.reset()
 
     def close(self) -> None:
         loop = self._loop
@@ -402,7 +608,7 @@ class TurnAggregator:
         _logger.info(
             "Detection stopped turns_dropped=%d questions_detected=%d "
             "questions_suppressed=%d manual_triggers=%d "
-            "punctuation=%d keyword=%d all=%d manual=%d",
+            "punctuation=%d keyword=%d all=%d llm_gate=%d manual=%d",
             counts["dropped"],
             counts["detected"],
             counts["suppressed"],
@@ -410,5 +616,6 @@ class TurnAggregator:
             reasons["punctuation"],
             reasons["keyword"],
             reasons["all"],
+            reasons["llm_gate"],
             reasons["manual"],
         )

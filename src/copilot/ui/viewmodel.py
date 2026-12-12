@@ -9,13 +9,17 @@ from ..events import (
     AnswerAborted,
     AnswerDelta,
     AnswerDone,
+    AnswerSkipped,
     AnswerStarted,
     AudioLevel,
     ErrorEvent,
+    ManualAskRejected,
     QuestionDetected,
+    SessionCleared,
     StatusChanged,
     TranscriptFinal,
     TranscriptPartial,
+    TurnCommitted,
 )
 
 
@@ -23,6 +27,7 @@ _REASONS = {
     "punctuation": "?",
     "keyword": "keyword",
     "all": "all",
+    "llm_gate": "AI-checked",
     "manual": "manual",
 }
 
@@ -39,6 +44,159 @@ class QuestionCard:
 
 
 @dataclass(slots=True)
+class TurnRow:
+    turn_id: int
+    text: str
+    lang: str
+    outcome: str
+    status: str
+    question_id: str | None = None
+    answer: str = ""
+    reason: str = ""
+
+
+class TurnListModel:
+    """Keep stable transcript rows and manual-ask state without Qt."""
+
+    def __init__(self, retain_turns: int = 20) -> None:
+        if retain_turns < 1:
+            raise ValueError("retain_turns must be at least one")
+        self.retain_turns = retain_turns
+        self.rows: list[TurnRow] = []
+        self.question_turns: dict[str, int] = {}
+        self.skipped_turn_ids: set[int] = set()
+        self.hovered = False
+        self.scrolled_up = False
+        self.new_count = 0
+        self.selection: tuple[str, tuple[int, ...], str] = ("", (), "en")
+
+    def apply(self, event: object) -> None:
+        if isinstance(event, TurnCommitted):
+            row = self._find(event.turn_id)
+            status = (
+                "not_answered"
+                if event.turn_id in self.skipped_turn_ids
+                else {
+                    "question": "question",
+                    "unclear": "unclear",
+                    "dropped": "not_answered",
+                    "manual": "manual",
+                }[event.outcome]
+            )
+            if row is None:
+                row = TurnRow(
+                    event.turn_id,
+                    event.text,
+                    event.lang,
+                    event.outcome,
+                    status,
+                )
+                self.rows.append(row)
+            else:
+                row.text = event.text
+                row.lang = event.lang
+                row.outcome = event.outcome
+                if row.status not in {"answering", "answered"}:
+                    row.status = status
+            self.rows.sort(key=lambda item: item.turn_id)
+            if self.hovered or self.scrolled_up:
+                self.new_count += 1
+            self._trim()
+        elif isinstance(event, QuestionDetected):
+            row = self._find(event.turn_id)
+            if row is None:
+                row = TurnRow(
+                    event.turn_id,
+                    event.text,
+                    event.lang,
+                    "manual" if event.reason == "manual" else "question",
+                    "manual" if event.reason == "manual" else "question",
+                )
+                self.rows.append(row)
+                self.rows.sort(key=lambda item: item.turn_id)
+                self._trim()
+            row.question_id = str(event.question_id)
+            row.reason = event.reason
+            if event.turn_id in self.skipped_turn_ids:
+                row.status = "not_answered"
+            self.question_turns[str(event.question_id)] = event.turn_id
+        elif isinstance(event, AnswerStarted):
+            row = self._row_for_question(event.question_id)
+            if row is not None:
+                row.status = "answering"
+                row.answer = ""
+        elif isinstance(event, AnswerDelta):
+            row = self._row_for_question(event.question_id)
+            if row is not None:
+                row.answer += event.text
+        elif isinstance(event, AnswerDone):
+            row = self._row_for_question(event.question_id)
+            if row is not None:
+                row.status = "answered"
+        elif isinstance(event, AnswerSkipped):
+            self.skipped_turn_ids.add(event.turn_id)
+            row = self._find(event.turn_id)
+            if row is not None:
+                row.status = "not_answered"
+        elif isinstance(event, AnswerAborted):
+            row = self._row_for_question(event.question_id)
+            if row is not None:
+                if event.reason == "superseded":
+                    row.status = "superseded"
+                else:
+                    row.status = "aborted"
+
+    def set_hovered(self, hovered: bool) -> None:
+        self.hovered = hovered
+
+    def set_scrolled_up(self, scrolled_up: bool) -> None:
+        self.scrolled_up = scrolled_up
+
+    def scroll_to_latest(self) -> None:
+        self.scrolled_up = False
+        self.new_count = 0
+
+    def set_selection(
+        self,
+        text: str,
+        source_turn_ids: tuple[int, ...],
+        lang: str,
+    ) -> None:
+        self.selection = (text, tuple(source_turn_ids), lang)
+
+    def ids_with_previous(self, turn_id: int, previous_count: int) -> tuple[int, ...]:
+        if previous_count < 0:
+            raise ValueError("previous_count must be non-negative")
+        index = next(
+            (i for i, row in enumerate(self.rows) if row.turn_id == turn_id),
+            None,
+        )
+        if index is None:
+            return ()
+        start = max(0, index - previous_count)
+        return tuple(row.turn_id for row in self.rows[start:index + 1])
+
+    def _find(self, turn_id: int) -> TurnRow | None:
+        return next((row for row in self.rows if row.turn_id == turn_id), None)
+
+    def _row_for_question(self, question_id: str) -> TurnRow | None:
+        turn_id = self.question_turns.get(str(question_id))
+        return self._find(turn_id) if turn_id is not None else None
+
+    def _trim(self) -> None:
+        if len(self.rows) > self.retain_turns:
+            removed = self.rows[:-self.retain_turns]
+            self.rows = self.rows[-self.retain_turns:]
+            removed_ids = {row.turn_id for row in removed}
+            self.skipped_turn_ids.difference_update(removed_ids)
+            self.question_turns = {
+                question_id: turn_id
+                for question_id, turn_id in self.question_turns.items()
+                if turn_id not in removed_ids
+            }
+
+
+@dataclass(slots=True)
 class ViewState:
     session_state: str = "idle"
     status_text: str = "Idle"
@@ -49,7 +207,7 @@ class ViewState:
     heard: list[str] = field(default_factory=list)
     question: str = ""
     question_reason: str = ""
-    questions: list[QuestionCard] = field(default_factory=list)
+    question_card: QuestionCard | None = None
     selected_question_id: str | None = None
     answer: str = ""
     answer_question_id: str | None = None
@@ -58,6 +216,7 @@ class ViewState:
     timing_text: str = ""
     error: str = ""
     error_persistent: bool = False
+    manual_notice: str = ""
     level: float = 0.0
     no_audio_warning: bool = False
     can_force_answer: bool = False
@@ -69,9 +228,15 @@ class ViewState:
 class OverlayViewModel:
     """Translate events and time-based conditions without importing Qt."""
 
-    def __init__(self, *, configured_backend: str = "auto") -> None:
+    def __init__(
+        self,
+        *,
+        configured_backend: str = "auto",
+        retain_turns: int = 20,
+    ) -> None:
         self.configured_backend = configured_backend
         self.state = ViewState()
+        self.turn_list = TurnListModel(retain_turns)
 
     def apply(
         self,
@@ -82,7 +247,19 @@ class OverlayViewModel:
     ) -> ViewState:
         current_time = time.monotonic() if now is None else now
         state = self.state
-        if isinstance(event, StatusChanged):
+        self.turn_list.apply(event)
+        if isinstance(event, SessionCleared):
+            self._clear_session_content()
+        elif isinstance(event, ManualAskRejected):
+            state.manual_notice = {
+                "no_turn": "Nothing to answer yet.",
+                "no_them_turn": "Select some of their speech.",
+                "empty_text": "Enter or select some text.",
+                "not_running": "Start listening before asking.",
+            }[event.reason]
+            state.error = state.manual_notice
+            state._transient_until = current_time + 2.0
+        elif isinstance(event, StatusChanged):
             if event.component == "session":
                 previous = state.session_state
                 state.session_state = event.state
@@ -138,6 +315,9 @@ class OverlayViewModel:
                 state.llm_enabled = True
             elif event.component == "llm" and event.state == "stopped":
                 state.llm_enabled = False
+            elif event.component == "hotkeys" and event.state == "error":
+                state.banner = event.detail
+                state.banner_tooltip = event.detail
         elif isinstance(event, TranscriptPartial):
             state.partial = event.text
         elif isinstance(event, TranscriptFinal):
@@ -155,8 +335,7 @@ class OverlayViewModel:
                     event.text,
                     _REASONS.get(event.reason, event.reason),
                 )
-                state.questions.append(card)
-                del state.questions[:-3]
+                state.question_card = card
             else:
                 card.text = event.text
                 card.reason = _REASONS.get(event.reason, event.reason)
@@ -167,9 +346,10 @@ class OverlayViewModel:
         elif isinstance(event, AnswerStarted):
             card = self._find_question(event.question_id)
             if card is None:
+                if state.question_card is not None:
+                    return state
                 card = QuestionCard(event.question_id, "", "")
-                state.questions.append(card)
-                del state.questions[:-3]
+                state.question_card = card
             card.answer = ""
             card.timing_text = ""
             card.status = "answering"
@@ -218,6 +398,10 @@ class OverlayViewModel:
                     card.active = False
                 if event.question_id == state.selected_question_id:
                     self._sync_selected()
+        elif isinstance(event, AnswerSkipped):
+            row = self.turn_list._find(event.turn_id)
+            if row is not None:
+                row.status = "not_answered"
         elif isinstance(event, AudioLevel):
             state.level = min(1.0, max(0.0, event.rms))
             if state.level >= 0.002:
@@ -247,6 +431,7 @@ class OverlayViewModel:
         state = self.state
         if state._transient_until is not None and current_time >= state._transient_until:
             state.error = ""
+            state.manual_notice = ""
             state._transient_until = None
         if (
             state.session_state == "listening"
@@ -260,9 +445,13 @@ class OverlayViewModel:
         state = self.state
         state.partial = ""
         state.heard.clear()
+        if state.manual_notice and state.error == state.manual_notice:
+            state.error = ""
+            state._transient_until = None
+        state.manual_notice = ""
         state.question = ""
         state.question_reason = ""
-        state.questions.clear()
+        state.question_card = None
         state.selected_question_id = None
         state.answer = ""
         state.answer_question_id = None
@@ -270,30 +459,24 @@ class OverlayViewModel:
         state.timing_text = ""
         state.can_force_answer = False
         state.last_question = False
-
-    def select_question(self, question_id: str | int) -> bool:
-        question_key = str(question_id)
-        if self._find_question(question_key) is None:
-            return False
-        self.state.selected_question_id = question_key
-        self._sync_selected()
-        return True
+        self.turn_list.rows.clear()
+        self.turn_list.question_turns.clear()
+        self.turn_list.skipped_turn_ids.clear()
+        self.turn_list.selection = ("", (), "en")
+        self.turn_list.scroll_to_latest()
 
     def _find_question(self, question_id: str) -> QuestionCard | None:
-        return next(
-            (
-                question
-                for question in self.state.questions
-                if question.question_id == str(question_id)
-            ),
-            None,
-        )
+        card = self.state.question_card
+        return card if card is not None and card.question_id == str(question_id) else None
 
     def _sync_selected(self) -> None:
         state = self.state
         card = (
-            self._find_question(state.selected_question_id)
-            if state.selected_question_id is not None
+            state.question_card
+            if (
+                state.question_card is not None
+                and state.question_card.question_id == state.selected_question_id
+            )
             else None
         )
         if card is None:
@@ -303,7 +486,7 @@ class OverlayViewModel:
             state.answer_question_id = None
             state.answer_active = False
             state.timing_text = ""
-            state.last_question = bool(state.questions)
+            state.last_question = state.question_card is not None
             return
         state.question = card.text
         state.question_reason = card.reason
@@ -311,7 +494,7 @@ class OverlayViewModel:
         state.answer_question_id = card.question_id
         state.answer_active = card.active
         state.timing_text = card.timing_text
-        state.last_question = bool(state.questions)
+        state.last_question = True
 
     def _trim_heard(self) -> None:
         lines = self.state.heard

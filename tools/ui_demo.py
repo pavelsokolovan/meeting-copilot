@@ -22,6 +22,7 @@ from copilot.events import (  # noqa: E402
     StatusChanged,
     TranscriptFinal,
     TranscriptPartial,
+    TurnCommitted,
 )
 from copilot.runtime import CoreRuntime  # noqa: E402
 from copilot.ui.bridge import QtEventBridge  # noqa: E402
@@ -102,6 +103,16 @@ def main() -> int:
                 "en",
                 0.0,
                 2.0,
+            )
+        )
+        bus.publish(
+            TurnCommitted(
+                turn_id=1,
+                text="So the rollout could start next month?",
+                lang="en",
+                t_start=0.0,
+                t_end=2.0,
+                outcome="question",
             )
         )
         bus.publish(

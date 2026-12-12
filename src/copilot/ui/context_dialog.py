@@ -28,7 +28,10 @@ class ContextDialog(QDialog):
         self.editor.setPlaceholderText("Paste reference text to use in answers…")
         self.items = QListWidget()
         self.counter = QLabel()
-        self.message = QLabel("Nothing is saved to disk; notes are cleared when the app closes.")
+        self.message = QLabel(
+            "Nothing is saved to disk; notes are cleared when the app closes or "
+            "you clear the session."
+        )
         self.message.setWordWrap(True)
         self.message.setObjectName("muted")
         self.add_text_button = QPushButton("Add pasted text")

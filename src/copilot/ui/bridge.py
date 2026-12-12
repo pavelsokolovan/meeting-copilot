@@ -11,13 +11,17 @@ from ..events import (
     AnswerAborted,
     AnswerDelta,
     AnswerDone,
+    AnswerSkipped,
     AnswerStarted,
     AudioLevel,
     ErrorEvent,
+    ManualAskRejected,
     QuestionDetected,
+    SessionCleared,
     StatusChanged,
     TranscriptFinal,
     TranscriptPartial,
+    TurnCommitted,
 )
 
 
@@ -25,7 +29,11 @@ class QtEventBridge(QObject):
     audio_level = Signal(object)
     transcript_partial = Signal(object)
     transcript_final = Signal(object)
+    turn_committed = Signal(object)
     question_detected = Signal(object)
+    answer_skipped = Signal(object)
+    manual_ask_rejected = Signal(object)
+    session_cleared = Signal()
     answer_started = Signal(object)
     answer_delta = Signal(object, float)
     answer_done = Signal(object)
@@ -41,7 +49,11 @@ class QtEventBridge(QObject):
             (AudioLevel, self._audio_level),
             (TranscriptPartial, self._transcript_partial),
             (TranscriptFinal, self._transcript_final),
+            (TurnCommitted, self._turn_committed),
             (QuestionDetected, self._question_detected),
+            (AnswerSkipped, self._answer_skipped),
+            (ManualAskRejected, self._manual_ask_rejected),
+            (SessionCleared, self._session_cleared),
             (AnswerStarted, self._answer_started),
             (AnswerDelta, self._answer_delta),
             (AnswerDone, self._answer_done),
@@ -61,8 +73,20 @@ class QtEventBridge(QObject):
     def _transcript_final(self, event: TranscriptFinal) -> None:
         self.transcript_final.emit(event)
 
+    def _turn_committed(self, event: TurnCommitted) -> None:
+        self.turn_committed.emit(event)
+
     def _question_detected(self, event: QuestionDetected) -> None:
         self.question_detected.emit(event)
+
+    def _answer_skipped(self, event: AnswerSkipped) -> None:
+        self.answer_skipped.emit(event)
+
+    def _manual_ask_rejected(self, event: ManualAskRejected) -> None:
+        self.manual_ask_rejected.emit(event)
+
+    def _session_cleared(self, event: SessionCleared) -> None:
+        self.session_cleared.emit()
 
     def _answer_started(self, event: AnswerStarted) -> None:
         self.answer_started.emit(event)

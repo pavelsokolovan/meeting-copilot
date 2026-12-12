@@ -118,6 +118,68 @@ async def test_success_streams_in_order_and_reports_history_and_metrics():
 
 
 @pytest.mark.asyncio
+async def test_manual_selection_excludes_source_turn_from_prompt_history():
+    bus, context, client, service, _ = make_service(
+        [stream_items(Completion("end_turn", 10, 2))]
+    )
+    context.add_turn(
+        "THEM",
+        "They work with Python in the full transcript.",
+        2,
+        3,
+        turn_id=2,
+    )
+    context.add_turn("THEM", "Python?", 3, 3, turn_id=3)
+    bus.publish(
+        QuestionDetected(
+            "Python?",
+            "manual",
+            question_id=4,
+            turn_id=3,
+            lang="en",
+            exclude_turn_ids=(2,),
+        )
+    )
+
+    await service.drain()
+
+    prompt = client.requests[0].user_text
+    assert "They work with Python in the full transcript." not in prompt
+    assert prompt.count("Python?") == 1
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_reset_cancels_stream_and_discards_previous_answer_state():
+    entered = asyncio.Event()
+    wait_forever = asyncio.Event()
+
+    async def blocked_stream():
+        entered.set()
+        await wait_forever.wait()
+        yield TextDelta("late answer")
+
+    bus, context, _, service, events = make_service(
+        [blocked_stream],
+        session_documents=(("notes.txt", "Old session note"),),
+    )
+    question(bus, context)
+    await entered.wait()
+
+    service.session_context.clear()
+    service.reset()
+    await service.drain()
+
+    assert any(
+        isinstance(event, AnswerAborted) and event.reason == "cancelled"
+        for event in events
+    )
+    assert not service.regenerate()
+    assert service._documents == ()
+    await service.close()
+
+
+@pytest.mark.asyncio
 async def test_superseding_question_aborts_old_answer_and_ignores_old_deltas():
     entered = asyncio.Event()
     release = asyncio.Event()

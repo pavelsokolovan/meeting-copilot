@@ -107,6 +107,11 @@ class AnswerService:
             question.turn_id,
             limit=self.settings.context_turns,
         )
+        excluded_turns = set(question.exclude_turn_ids)
+        if excluded_turns:
+            history = tuple(
+                turn for turn in history if turn.turn_id not in excluded_turns
+            )
         answer_input = _AnswerInput(
             question=question,
             history=history,
@@ -144,6 +149,13 @@ class AnswerService:
 
     def set_documents(self, documents: tuple[ContextDocument, ...]) -> None:
         self._documents = tuple(documents)
+
+    def reset(self) -> None:
+        self._abort_active("cancelled")
+        with self._state_lock:
+            self._last_input = None
+            self._question_inputs.clear()
+        self._documents = self.session_context.documents()
 
     def _accept_question(self, answer_input: _AnswerInput, style: _Style) -> None:
         if self._closed:

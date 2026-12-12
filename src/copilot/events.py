@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 
-QuestionReason = Literal["punctuation", "keyword", "manual", "all"]
+QuestionReason = Literal["punctuation", "keyword", "manual", "all", "llm_gate"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +48,33 @@ class QuestionDetected:
     t_start: float = 0.0
     t_end: float = 0.0
     lang: str = ""
+    exclude_turn_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ManualAskRejected:
+    reason: Literal["no_turn", "no_them_turn", "empty_text", "not_running"]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionCleared:
+    """The active session's in-memory conversation data was cleared."""
+
+
+@dataclass(frozen=True, slots=True)
+class TurnCommitted:
+    turn_id: int
+    text: str
+    lang: str
+    t_start: float
+    t_end: float
+    outcome: Literal["question", "unclear", "dropped", "manual"]
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerSkipped:
+    turn_id: int
+    reason: str = "not_a_question"
 
 
 @dataclass(frozen=True, slots=True)

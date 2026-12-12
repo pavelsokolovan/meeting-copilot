@@ -1,15 +1,18 @@
 from copilot.events import (
     AnswerDelta,
     AnswerDone,
+    AnswerSkipped,
     AnswerStarted,
     AudioLevel,
     ErrorEvent,
     QuestionDetected,
+    SessionCleared,
     StatusChanged,
     TranscriptFinal,
     TranscriptPartial,
 )
-from copilot.ui.viewmodel import OverlayViewModel
+from copilot.events import TurnCommitted
+from copilot.ui.viewmodel import OverlayViewModel, TurnListModel
 
 
 def test_partial_is_replaced_and_final_transcript_is_bounded():
@@ -53,7 +56,27 @@ def test_session_start_clears_old_content_and_no_audio_warning_uses_20_seconds()
     assert model.state.no_audio_warning
 
 
-def test_keeps_three_questions_and_selects_their_individual_answers():
+def test_session_clear_removes_transcript_answer_and_selection():
+    model = OverlayViewModel()
+    model.apply(TranscriptPartial("unfinished", "uk", 1.0))
+    model.apply(TurnCommitted(1, "Earlier question?", "uk", 0, 1, "question"))
+    model.apply(QuestionDetected("Earlier question?", "manual", 1, 1))
+    model.apply(AnswerStarted("1"))
+    model.apply(AnswerDelta("1", "An answer"))
+    model.turn_list.set_selection("Earlier", (1,), "uk")
+
+    model.apply(SessionCleared())
+
+    assert model.state.partial == ""
+    assert model.state.heard == []
+    assert model.state.question == ""
+    assert model.state.answer == ""
+    assert model.state.question_card is None
+    assert model.turn_list.rows == []
+    assert model.turn_list.selection == ("", (), "en")
+
+
+def test_keeps_only_the_latest_question_and_answer():
     model = OverlayViewModel()
     for question_id in range(1, 5):
         model.apply(
@@ -72,9 +95,61 @@ def test_keeps_three_questions_and_selects_their_individual_answers():
             )
         )
 
-    assert [card.question_id for card in model.state.questions] == ["2", "3", "4"]
+    assert model.state.question_card.question_id == "4"
+    assert model.state.question == "Question 4?"
     assert model.state.answer == "Answer 4"
-    assert model.select_question("2")
-    assert model.state.question == "Question 2?"
-    assert model.state.answer == "Answer 2"
-    assert not model.select_question("1")
+    model.apply(AnswerDelta("3", "late answer"))
+    assert model.state.answer == "Answer 4"
+
+
+def test_turn_rows_track_skipped_manual_answers_and_retention():
+    turns = TurnListModel(retain_turns=2)
+    turns.apply(AnswerSkipped(1))
+    turns.apply(TurnCommitted(1, "first", "uk", 0, 1, "unclear"))
+    turns.apply(TurnCommitted(2, "second", "uk", 1, 2, "question"))
+    turns.apply(QuestionDetected("second", "manual", question_id=2, turn_id=2))
+    turns.apply(AnswerStarted("2"))
+    turns.apply(AnswerDelta("2", "answer"))
+    turns.apply(AnswerDone("2", {}))
+    turns.apply(TurnCommitted(3, "third", "uk", 2, 3, "manual"))
+
+    assert [(row.turn_id, row.status) for row in turns.rows] == [
+        (2, "answered"),
+        (3, "manual"),
+    ]
+
+
+def test_selection_and_scroll_state_survive_new_turns():
+    turns = TurnListModel()
+    turns.apply(TurnCommitted(4, "selected words", "uk", 0, 1, "dropped"))
+    turns.set_selection("selected", (4,), "uk")
+    turns.set_hovered(True)
+    turns.apply(TurnCommitted(5, "new line", "uk", 1, 2, "dropped"))
+
+    assert turns.selection == ("selected", (4,), "uk")
+    assert turns.new_count == 1
+    turns.set_hovered(False)
+    turns.set_scrolled_up(True)
+    turns.apply(TurnCommitted(6, "another line", "uk", 2, 3, "dropped"))
+    assert turns.new_count == 2
+    turns.scroll_to_latest()
+    assert turns.new_count == 0
+    assert not turns.scrolled_up
+    assert turns.ids_with_previous(6, 2) == (4, 5, 6)
+
+
+def test_asking_an_earlier_question_replaces_the_current_answer():
+    model = OverlayViewModel()
+    model.apply(QuestionDetected("First question?", "punctuation", 1, 1))
+    model.apply(AnswerStarted("1"))
+    model.apply(AnswerDelta("1", "First answer"))
+    model.apply(QuestionDetected("Second question?", "manual", 2, 2))
+    model.apply(AnswerStarted("2"))
+    model.apply(AnswerDelta("2", "Second answer"))
+    model.apply(QuestionDetected("First question?", "manual", 3, 1))
+    model.apply(AnswerStarted("3"))
+    model.apply(AnswerDelta("3", "Answer after asking again"))
+
+    assert model.state.question_card.question_id == "3"
+    assert model.state.question == "First question?"
+    assert model.state.answer == "Answer after asking again"

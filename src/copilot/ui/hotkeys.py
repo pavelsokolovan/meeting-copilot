@@ -4,14 +4,46 @@ from __future__ import annotations
 
 import ctypes
 import os
+from collections.abc import Callable, Sequence
+from typing import Protocol
 
 from PySide6.QtCore import QAbstractNativeEventFilter
 
-from ..events import ErrorEvent
+from ..event_bus import EventBus
+from ..events import ErrorEvent, StatusChanged
 
 
 _WM_HOTKEY = 0x0312
 _MODIFIERS = {"alt": 0x0001, "ctrl": 0x0002, "shift": 0x0004, "win": 0x0008}
+
+
+class HotkeyBackend(Protocol):
+    """Small adapter contract for registering and releasing global shortcuts."""
+
+    def register(self, combo: str, callback: Callable[[], None]) -> None: ...
+
+    def unregister_all(self) -> None: ...
+
+
+def register_actions(
+    backend: HotkeyBackend,
+    bus: EventBus,
+    bindings: Sequence[tuple[str, str, Callable[[], None]]],
+) -> tuple[str, ...]:
+    """Register available bindings and report conflicts by action and combo."""
+    failed = []
+    for action, combo, callback in bindings:
+        try:
+            backend.register(combo, callback)
+        except OSError:
+            message = (
+                f"Global hotkey {combo} for {action.replace('_', ' ')} is unavailable "
+                "(already registered by another app)."
+            )
+            bus.publish(StatusChanged("hotkeys", "error", message))
+            bus.publish(ErrorEvent("hotkeys", message, True))
+            failed.append(action)
+    return tuple(failed)
 
 
 class _Point(ctypes.Structure):
@@ -42,40 +74,58 @@ def _key_code(token: str) -> int:
 class GlobalHotkeys(QAbstractNativeEventFilter):
     """Register the configured key combinations and dispatch their commands."""
 
-    def __init__(self, app, bus, hotkeys, actions) -> None:
+    def __init__(
+        self,
+        app,
+        bus,
+        hotkeys,
+        actions,
+        manual_hotkeys=None,
+    ) -> None:
         super().__init__()
         self.app = app
         self.bus = bus
         self.actions = actions
         self._ids: dict[int, str] = {}
         self._closed = False
-        if os.name != "nt":
-            self.bus.publish(
-                ErrorEvent("hotkeys", "Global hotkeys are available only on Windows.", True)
-            )
-            return
-        for hotkey_name in (
+        legacy_names = (
             "toggle_overlay",
             "force_answer",
             "cancel_answer",
             "copy_answer",
             "pause",
+        )
+        manual_names = (
+            "ask_last_one",
+            "ask_last",
+            "ask_selected",
+            "open_input",
+            "cancel",
+            "regenerate",
+        )
+        if os.name != "nt":
+            message = "Global hotkeys are available only on Windows."
+            self.bus.publish(StatusChanged("hotkeys", "error", message))
+            self.bus.publish(ErrorEvent("hotkeys", message, True))
+            return
+        bindings = []
+        for settings, names in (
+            (hotkeys, legacy_names),
+            (manual_hotkeys, manual_names),
         ):
-            combination = getattr(hotkeys, hotkey_name)
-            if not combination:
+            if settings is None:
                 continue
-            try:
-                self._register(len(self._ids) + 1, combination)
-                self._ids[len(self._ids) + 1] = hotkey_name
-            except OSError:
-                self.bus.publish(
-                    ErrorEvent(
-                        "hotkeys",
-                        f"Global hotkey for {hotkey_name.replace('_', ' ')} is unavailable (already registered by another app).",
-                        True,
-                    )
-                )
-        self.app.installNativeEventFilter(self)
+            for hotkey_name in names:
+                combination = getattr(settings, hotkey_name, "")
+                callback = self.actions.get(hotkey_name)
+                if not combination or callback is None:
+                    continue
+                bindings.append((hotkey_name, combination, callback))
+        register_actions(self, self.bus, bindings)
+        if self._ids:
+            self.app.installNativeEventFilter(self)
+        if self._ids:
+            self.bus.publish(StatusChanged("hotkeys", "ready", ""))
 
     @staticmethod
     def _register(hotkey_id: int, combination: str) -> None:
@@ -95,6 +145,23 @@ class GlobalHotkeys(QAbstractNativeEventFilter):
     @staticmethod
     def _unregister(hotkey_id: int) -> None:
         ctypes.windll.user32.UnregisterHotKey(None, hotkey_id)
+
+    def register(self, combo: str, callback) -> None:
+        if os.name != "nt":
+            raise OSError("Global hotkeys are available only on Windows.")
+        hotkey_id = max(self._ids, default=0) + 1
+        self._register(hotkey_id, combo)
+        action_name = f"registered_{hotkey_id}"
+        self._ids[hotkey_id] = action_name
+        self.actions[action_name] = callback
+
+    def unregister_all(self) -> None:
+        if os.name == "nt":
+            for hotkey_id in tuple(self._ids):
+                self._unregister(hotkey_id)
+        for action_name in self._ids.values():
+            self.actions.pop(action_name, None)
+        self._ids.clear()
 
     def nativeEventFilter(self, event_type, message) -> tuple[bool, int]:
         if self._closed or not self._ids:
@@ -119,7 +186,4 @@ class GlobalHotkeys(QAbstractNativeEventFilter):
             return
         self._closed = True
         self.app.removeNativeEventFilter(self)
-        if os.name == "nt":
-            for hotkey_id in self._ids:
-                self._unregister(hotkey_id)
-        self._ids.clear()
+        self.unregister_all()

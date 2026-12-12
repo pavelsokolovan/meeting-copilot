@@ -19,6 +19,9 @@ max_utterance_s = 15
 [detect]
 mode = "questions"
 merge_window_s = 1.5
+manual_last_turns = 2
+retain_turns = 20
+record_misses = false
 
 [llm]
 model = "claude-haiku-5-5"
@@ -38,3 +41,15 @@ force_answer = "ctrl+shift+f9"
 cancel_answer = "ctrl+shift+f10"
 copy_answer = "ctrl+shift+f11"
 pause = "ctrl+shift+f12"
+
+[hotkeys]
+# Leave a value empty ("") to disable that manual action shortcut.
+ask_last_one = "ctrl+alt+q"
+ask_last = "ctrl+alt+a"
+ask_selected = "ctrl+alt+s"
+open_input = "ctrl+alt+t"
+cancel = "ctrl+alt+x"
+regenerate = "ctrl+alt+r"
+
+[privacy]
+allow_transcript_logging = false

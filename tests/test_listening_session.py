@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -53,6 +54,26 @@ class FakeManager:
 
     async def abort(self):
         self.aborted = True
+
+
+def test_clear_session_resets_runtime_owned_context_and_pending_data():
+    context = SessionContext()
+    context.add_text("Session note")
+    calls = []
+    session = ListeningSession(
+        load_config(),
+        "config.toml",
+        EventBus(),
+        context,
+    )
+    session.aggregator = SimpleNamespace(reset=lambda: calls.append("aggregator"))
+    session.service = SimpleNamespace(reset=lambda: calls.append("service"))
+    session.miss_recorder = SimpleNamespace(clear=lambda: calls.append("misses"))
+
+    session.clear_session()
+
+    assert context.documents() == ()
+    assert calls == ["aggregator", "service", "misses"]
 
 
 @pytest.mark.asyncio

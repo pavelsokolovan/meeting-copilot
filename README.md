@@ -4,7 +4,8 @@ Meeting Copilot is a Windows desktop assistant for permitted live meetings.
 M5 adds final-transcript question detection, turn merging, manual triggers, and
 bounded in-memory conversation context on top of the M0–M4 foundation. M6 adds
 streaming Claude answers and session-only reference notes. The desktop overlay
-with tray, global hotkeys and settings is available in M7.
+with tray, global hotkeys and settings is available in M7. M7a adds mouse-first
+manual asking, transcript selection and optional privacy-gated miss recording.
 
 ## Requirements
 
@@ -377,10 +378,8 @@ python tools\ui_demo.py
    `Ctrl+Shift+F9` after a final turn; it should answer the latest turn. Use
    `Ctrl+Shift+F10` during a streaming answer to cancel it. Try Regenerate,
    Shorter, Longer and Copy, then paste the copied answer into a temporary
-   text field. After detecting several questions, click an earlier one of the
-   latest-three question strips and confirm its saved answer appears; regenerate
-   that selected question and confirm Cancel is enabled only while that
-   question's answer is streaming.
+   text field. After detecting several questions, click **Ask** on an earlier
+   question in HEARD and confirm a new answer replaces the current one.
 6. Add a short note using **Notes**, then ask a question that depends on its
    fact. Confirm the answer uses the note; remove it and confirm the character
    count updates. Add a `.txt` and `.md` file from outside the repository,
@@ -391,8 +390,8 @@ python tools\ui_demo.py
    `Ctrl+Shift+F8` (toggle), `F9` (force answer), `F10` (cancel), `F11` (copy)
    and `F12` (pause). If another application owns a combination, confirm its
    conflict appears in the overlay and the remaining hotkeys still work.
-   `Ctrl+Alt+letter/digit` combinations are rejected to avoid AltGr typing
-   collisions; an empty configured hotkey disables that action.
+   An empty hotkey disables that action. The M7a manual shortcuts are configured
+   separately in the root `[hotkeys]` section of `config.toml`.
 8. Leave the selected output silent for at least 20 seconds while listening;
    confirm the no-system-audio warning appears. Play audio again and confirm
    it clears. Switch from cloud/auto to local and confirm the local-fallback
@@ -406,6 +405,67 @@ python tools\ui_demo.py
    Quit, then check `%LOCALAPPDATA%\MeetingCopilot\ui-settings.json`: it may
    contain only geometry and validated setting overrides, never keys, notes,
    transcripts or answers.
+
+### Manual question controls (M7a)
+
+The HEARD list keeps the latest `detect.retain_turns` lines. Each line has an
+**Ask** link and an edit button. The footer has **Ask last**, **Last 2**,
+**Last 3** and **Type…**. You can also select text and click **Ask ▶**, or
+right-click a line for actions such as **Ask with previous line**. Use **Stop**
+to cancel an answer. These actions work with the mouse; shortcuts are optional.
+
+While someone is speaking, changing speech text appears in italics at the
+bottom of the HEARD panel as **LIVE · UNFINISHED**. It is not a finalized
+transcript line yet. ANSWER shows only the latest question and answer. To return
+to an earlier question, click its **Ask** link in HEARD or select its text and
+click **Ask ▶**; this requests a fresh answer.
+
+The **Clear** button beside **Notes** asks for confirmation, then clears the
+transcript, current answer, conversation history, and session notes from memory.
+It cancels an answer in progress but keeps listening, so new speech starts a
+fresh conversation. It does not delete opted-in miss records already saved to
+`local\misses.jsonl`.
+
+The default M7a shortcuts are in `[hotkeys]`: `Ctrl+Alt+Q` asks the last line,
+`Ctrl+Alt+A` asks the configured number of lines, `Ctrl+Alt+S` asks selected
+text, `Ctrl+Alt+T` opens the text box, `Ctrl+Alt+X` stops an answer, and
+`Ctrl+Alt+R` regenerates it. If a shortcut conflicts with your keyboard layout
+or another program, change its value or set it to `""`.
+
+#### Manual M7a checks (Windows, mouse first)
+
+1. Start `python -m copilot --overlay`, then click **Start** and play a test
+   meeting recording through the selected output device.
+2. When a line appears in HEARD, click its **Ask** link. Confirm an answer
+   starts. If auto-detection skipped the line, it should say **not answered**
+   and the Ask control should stand out in orange.
+3. Use **Ask last** for the newest line, then use **Last 2** for a question
+   split across two lines. Confirm the selected lines are joined in one answer.
+4. Drag across part of a line or across two lines. Click **Ask ▶** and check
+   that only the selected words are sent, not the full source line as extra
+   history.
+5. Right-click a line. Try **Ask with previous line**, **Edit and ask…**, and
+   **Copy text**. Open **Type…**, paste or enter a question, and click **Send**.
+6. While an answer is streaming, click **Ask** on an earlier line in HEARD. The
+   new answer should replace the current one. Select text from an earlier
+   question and click **Ask ▶**; that should also request a new answer.
+7. Click **Clear**, then choose **No**. Confirm that the transcript and answer
+   stay. Click **Clear** again and choose **Yes**. Confirm the transcript,
+   current answer, and session notes are cleared, listening continues, and new
+   speech appears as a fresh conversation.
+8. Leave the mouse over HEARD while new lines arrive. The list should not move
+   under the pointer. Click **↓ N new** to go to the newest line.
+9. Keep Zoom or Meet focused and click an overlay button. The call window
+   should keep keyboard focus. Open **Type…** to type; click its **Cancel**
+   button to return the overlay to no-focus mode.
+10. Try the shortcuts shown by the **?** button. They should do the same work
+   as the matching mouse controls. Close the app and confirm the shortcuts stop
+   working.
+
+Miss recording is off by default. To allow it, set both
+`detect.record_misses = true` and `privacy.allow_transcript_logging = true`.
+This writes transcript text to `local\misses.jsonl`. Review candidate test
+rows with `python tools\misses_to_cases.py`; do not commit real meeting text.
 
 Headless config/startup and optional-import behavior remains covered by
 `python -m pytest -q`; UI widget interaction and WASAPI/Win32 hotkey behavior

@@ -11,6 +11,7 @@ from PySide6.QtCore import QtMsgType, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ..events import ErrorEvent
+from ..manual import ManualAskController, SelectionState
 from ..runtime import CoreRuntime
 from ..user_settings import UserSettingsStore
 from .bridge import QtEventBridge
@@ -63,6 +64,22 @@ def run_overlay(foundation) -> int:
     tray_ref: dict[str, TrayController] = {}
     hotkeys_ref: dict[str, GlobalHotkeys] = {}
     window_ref: dict[str, OverlayWindow] = {}
+    selection_state = SelectionState()
+    manual = ManualAskController(
+        foundation.event_bus,
+        runtime.manual_aggregator,
+        runtime.answer_service,
+        language=lambda: (
+            window_ref["window"].config.stt.language
+            if "window" in window_ref
+            else config.stt.language
+        ),
+        last_turn_count=lambda: (
+            window_ref["window"].config.detect.manual_last_turns
+            if "window" in window_ref
+            else config.detect.manual_last_turns
+        ),
+    )
 
     def persist_mode_or_language(mode: str | None) -> None:
         overrides = {
@@ -156,6 +173,8 @@ def run_overlay(foundation) -> int:
         quit_app,
         save_settings,
         persist_mode_or_language,
+        manual,
+        selection_state,
     )
     window_ref["window"] = window
     tray = TrayController(
@@ -173,18 +192,10 @@ def run_overlay(foundation) -> int:
         tray.toggle_overlay()
 
     def force_answer() -> None:
-        _track_future(
-            runtime.force_answer(),
-            bus=foundation.event_bus,
-            no_result="No recent turn is available to answer.",
-        )
+        manual.ask_last(1)
 
     def cancel_answer() -> None:
-        _track_future(
-            runtime.cancel_answer(),
-            bus=foundation.event_bus,
-            no_result="No answer is currently being generated.",
-        )
+        manual.cancel()
 
     def copy_answer() -> None:
         window._copy_answer()
@@ -203,6 +214,14 @@ def run_overlay(foundation) -> int:
                 no_result="No listening session is active.",
             )
 
+    def ask_selected() -> None:
+        selection = selection_state.get()
+        manual.ask_selection(
+            selection.text,
+            selection.source_turn_ids,
+            selection.lang,
+        )
+
     hotkeys = GlobalHotkeys(
         app,
         foundation.event_bus,
@@ -213,7 +232,14 @@ def run_overlay(foundation) -> int:
             "cancel_answer": cancel_answer,
             "copy_answer": copy_answer,
             "pause": pause,
+            "ask_last_one": lambda: manual.ask_last(1),
+            "ask_last": manual.ask_configured_last,
+            "ask_selected": ask_selected,
+            "open_input": window.open_input,
+            "cancel": manual.cancel,
+            "regenerate": manual.regenerate,
         },
+        config.hotkeys,
     )
     hotkeys_ref["hotkeys"] = hotkeys
     window.show()

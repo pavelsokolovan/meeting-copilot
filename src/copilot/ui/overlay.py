@@ -7,7 +7,7 @@ import logging
 from time import perf_counter
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QTextCursor
+from PySide6.QtGui import QCursor, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -15,9 +15,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizeGrip,
     QTextBrowser,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -26,7 +31,7 @@ from .context_dialog import ContextDialog
 from .settings_dialog import SettingsDialog
 from .styles import APP_STYLE
 from .viewmodel import OverlayViewModel
-from ..events import ErrorEvent
+from ..events import ErrorEvent, SessionCleared
 
 
 _MODES = ("meeting_copilot", "sales", "language_helper", "interview_practice", "notes")
@@ -47,6 +52,8 @@ class OverlayWindow(QMainWindow):
         on_quit,
         on_settings_saved,
         on_mode_changed,
+        manual_controller=None,
+        selection_state=None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -58,13 +65,32 @@ class OverlayWindow(QMainWindow):
         self.on_quit = on_quit
         self.on_settings_saved = on_settings_saved
         self.on_mode_changed = on_mode_changed
-        self.view_model = OverlayViewModel(configured_backend=config.stt.backend)
+        if manual_controller is None:
+            from ..manual import ManualAskController
+
+            manual_controller = ManualAskController(
+                runtime.event_bus,
+                runtime.manual_aggregator,
+                runtime.answer_service,
+                language=lambda: self.config.stt.language,
+                last_turn_count=lambda: self.config.detect.manual_last_turns,
+            )
+        if selection_state is None:
+            from ..manual import SelectionState
+
+            selection_state = SelectionState()
+        self.manual_controller = manual_controller
+        self.selection_state = selection_state
+        self.view_model = OverlayViewModel(
+            configured_backend=config.stt.backend,
+            retain_turns=config.detect.retain_turns,
+        )
         self._last_bridge_delta: float | None = None
         self._first_delta_pending = False
         self._rendered_heard: tuple[tuple[str, ...], str] | None = None
         self._rendered_answer: str | None = None
-        self._rendered_question_ids: tuple[str, ...] | None = None
-        self._question_strips: dict[str, QuestionStrip] = {}
+        self._rendered_turns: tuple[tuple, ...] | None = None
+        self._context_turn_id: int | None = None
         self.demo_mode = False
         self.setWindowTitle("Meeting Copilot")
         self.setWindowFlags(
@@ -93,8 +119,8 @@ class OverlayWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         root = QVBoxLayout(central)
-        root.setContentsMargins(10, 8, 8, 8)
-        root.setSpacing(6)
+        root.setContentsMargins(10, 8, 8, 2)
+        root.setSpacing(4)
         self.header = DraggableHeader(self)
         self.header.setCursor(Qt.CursorShape.SizeAllCursor)
         header = QVBoxLayout(self.header)
@@ -131,6 +157,12 @@ class OverlayWindow(QMainWindow):
             "the overlay is visible in screen sharing."
         )
         self.start_button.clicked.connect(self._toggle_listening)
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.setMaximumWidth(68)
+        self.clear_button.setToolTip(
+            "Clear the transcript, current answer, and session notes."
+        )
+        self.clear_button.clicked.connect(self._confirm_clear_session)
         self.notes_button = QPushButton("Notes")
         self.notes_button.setMaximumWidth(68)
         self.notes_button.setToolTip(
@@ -156,6 +188,7 @@ class OverlayWindow(QMainWindow):
         ):
             controls.addWidget(widget)
         actions.addStretch(1)
+        actions.addWidget(self.clear_button)
         actions.addWidget(self.notes_button)
         actions.addWidget(self.settings_button)
         header.addLayout(controls)
@@ -170,48 +203,156 @@ class OverlayWindow(QMainWindow):
         self.heard_title = QLabel("HEARD")
         self.heard_title.setObjectName("muted")
         root.addWidget(self.heard_title)
-        self.heard = QTextBrowser()
+        self.heard_panel = QFrame()
+        self.heard_panel.setObjectName("heardPanel")
+        self.heard_panel.setMinimumHeight(130)
+        heard_layout = QVBoxLayout(self.heard_panel)
+        heard_layout.setContentsMargins(0, 0, 0, 0)
+        heard_layout.setSpacing(0)
+        self.heard = TranscriptBrowser(self.heard_panel)
         self.heard.setOpenExternalLinks(False)
-        self.heard.setMinimumHeight(55)
-        root.addWidget(self.heard, 2)
-        self.questions_title = QLabel("QUESTIONS · latest 3")
-        self.questions_title.setObjectName("muted")
-        root.addWidget(self.questions_title)
-        self.questions_container = QWidget()
-        self.questions_layout = QVBoxLayout(self.questions_container)
-        self.questions_layout.setContentsMargins(0, 0, 0, 0)
-        self.questions_layout.setSpacing(3)
-        root.addWidget(self.questions_container)
+        self.heard.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.heard.setMinimumHeight(75)
+        self.heard.setStyleSheet(
+            "QTextBrowser { background: transparent; border: 0; padding: 7px; }"
+        )
+        self.heard.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.heard.anchorClicked.connect(self._on_transcript_link)
+        self.heard.selection_released.connect(self._selection_released)
+        self.heard.contextMenuRequested.connect(self._show_transcript_menu)
+        self.heard.hover_changed.connect(self.view_model.turn_list.set_hovered)
+        self.heard.verticalScrollBar().valueChanged.connect(self._on_transcript_scroll)
+        heard_layout.addWidget(self.heard, 1)
+        self.partial_label = QLabel()
+        self.partial_label.setObjectName("liveTranscript")
+        self.partial_label.setWordWrap(True)
+        self.partial_label.hide()
+        heard_layout.addWidget(self.partial_label)
+        root.addWidget(self.heard_panel, 3)
+        self.new_turns_button = QPushButton("↓ 0 new")
+        self.new_turns_button.clicked.connect(self._scroll_to_latest)
+        self.new_turns_button.hide()
+        root.addWidget(self.new_turns_button)
+        self.ask_selection_button = QPushButton("Ask ▶")
+        self.ask_selection_button.setToolTip("Ask only the selected transcript text.")
+        self.ask_selection_button.clicked.connect(self._ask_selection)
+        self.ask_selection_button.hide()
+        root.addWidget(self.ask_selection_button)
+        answer_header = QHBoxLayout()
         self.answer_title = QLabel("ANSWER")
         self.answer_title.setObjectName("muted")
-        root.addWidget(self.answer_title)
+        self.asked_question = QLabel()
+        self.asked_question.setObjectName("muted")
+        self.asked_question.setWordWrap(True)
+        answer_header.addWidget(self.answer_title)
+        answer_header.addWidget(self.asked_question, 1)
+        root.addLayout(answer_header)
         self.answer = QTextBrowser()
         self.answer.setOpenExternalLinks(False)
         root.addWidget(self.answer, 3)
+        self.input_panel = QFrame()
+        input_layout = QVBoxLayout(self.input_panel)
+        input_layout.setContentsMargins(0, 0, 0, 0)
+        self.input_text = QPlainTextEdit()
+        self.input_text.setPlaceholderText("Type or paste what they said…")
+        self.input_text.setMinimumHeight(60)
+        input_layout.addWidget(self.input_text)
+        input_buttons = QHBoxLayout()
+        self.input_language = QComboBox()
+        self.input_language.addItems(_LANGUAGES)
+        self.input_language.setCurrentText(self.config.stt.language)
+        send_button = QPushButton("Send")
+        send_button.clicked.connect(self._send_input)
+        paste_button = QPushButton("Paste")
+        paste_button.clicked.connect(self._paste_input)
+        clear_button = QPushButton("Clear")
+        clear_button.clicked.connect(self.input_text.clear)
+        input_cancel = QPushButton("Cancel")
+        input_cancel.clicked.connect(self.close_input)
+        input_buttons.addWidget(self.input_language)
+        input_buttons.addStretch(1)
+        for button in (send_button, paste_button, clear_button, input_cancel):
+            input_buttons.addWidget(button)
+        input_layout.addLayout(input_buttons)
+        self.input_panel.hide()
+        root.addWidget(self.input_panel)
         footer = QVBoxLayout()
         footer_buttons = QHBoxLayout()
+        manual_buttons = QHBoxLayout()
+        self.ask_last_button = QPushButton("Ask last")
+        self.ask_last_button.clicked.connect(lambda: self.manual_controller.ask_last(1))
+        self.ask_last_button.setToolTip(self._hotkey_tooltip(
+            "Ask the last line.", self.config.hotkeys.ask_last_one
+        ))
+        self.last_two_button = QPushButton("Last 2")
+        self.last_two_button.clicked.connect(lambda: self.manual_controller.ask_last(2))
+        self.last_two_button.setToolTip(
+            self._hotkey_tooltip(
+                "Ask the last two lines.", self.config.hotkeys.ask_last
+            )
+            if self.config.detect.manual_last_turns == 2
+            else "Ask the last two lines."
+        )
+        self.last_three_button = QPushButton("Last 3")
+        self.last_three_button.clicked.connect(lambda: self.manual_controller.ask_last(3))
+        self.last_three_button.setToolTip(
+            self._hotkey_tooltip(
+                "Ask the last three lines.", self.config.hotkeys.ask_last
+            )
+            if self.config.detect.manual_last_turns == 3
+            else "Ask the last three lines."
+        )
+        self.type_button = QPushButton("Type…")
+        self.type_button.clicked.connect(self.open_input)
+        self.type_button.setToolTip(self._hotkey_tooltip(
+            "Type or paste a question.", self.config.hotkeys.open_input
+        ))
+        self.help_button = QPushButton("?")
+        self.help_button.setFixedWidth(36)
+        self.help_button.setToolTip("Show keyboard shortcuts.")
+        self.help_button.clicked.connect(self._show_hotkey_help)
+        manual_widgets = (
+            self.ask_last_button,
+            self.last_two_button,
+            self.last_three_button,
+            self.type_button,
+            self.help_button,
+        )
+        for widget in manual_widgets:
+            widget.setObjectName("manualAction")
+            widget.setMinimumWidth(0)
+            manual_buttons.addWidget(widget, 0 if widget is self.help_button else 1)
+        footer.addLayout(manual_buttons)
         self.pause_button = QPushButton("Pause")
         self.pause_button.clicked.connect(self._toggle_pause)
-        self.cancel_button = QPushButton("Cancel answer")
-        self.cancel_button.clicked.connect(
-            lambda: self._run_future(
-                self.runtime.cancel_answer(
-                    self.view_model.state.selected_question_id
-                ),
-                no_result="The selected question has no answer in progress.",
-            )
-        )
+        self.cancel_button = QPushButton("Stop")
+        self.cancel_button.setToolTip(self._hotkey_tooltip(
+            "Stop the current answer.", self.config.hotkeys.cancel
+        ))
+        self.cancel_button.clicked.connect(self.manual_controller.cancel)
         self.regenerate_button = QPushButton("Regenerate")
+        self.regenerate_button.setToolTip(self._hotkey_tooltip(
+            "Regenerate the answer.", self.config.hotkeys.regenerate
+        ))
         self.regenerate_button.clicked.connect(
-            lambda: self._regenerate_selected("same")
+            lambda: self.manual_controller.regenerate(
+                "same",
+                self.view_model.state.selected_question_id,
+            )
         )
         self.shorter_button = QPushButton("Shorter")
         self.shorter_button.clicked.connect(
-            lambda: self._regenerate_selected("shorter")
+            lambda: self.manual_controller.regenerate(
+                "shorter",
+                self.view_model.state.selected_question_id,
+            )
         )
         self.longer_button = QPushButton("Longer")
         self.longer_button.clicked.connect(
-            lambda: self._regenerate_selected("longer")
+            lambda: self.manual_controller.regenerate(
+                "longer",
+                self.view_model.state.selected_question_id,
+            )
         )
         self.copy_button = QPushButton("Copy")
         self.copy_button.clicked.connect(self._copy_answer)
@@ -230,6 +371,8 @@ class OverlayWindow(QMainWindow):
         footer.addWidget(self.timing)
         root.addLayout(footer)
         grip_layout = QHBoxLayout()
+        grip_layout.setContentsMargins(0, 0, 0, 0)
+        grip_layout.setSpacing(0)
         grip_layout.addStretch(1)
         grip_layout.addWidget(QSizeGrip(central))
         root.addLayout(grip_layout)
@@ -239,7 +382,11 @@ class OverlayWindow(QMainWindow):
         self.bridge.audio_level.connect(self._on_audio_level)
         self.bridge.transcript_partial.connect(self._on_partial)
         self.bridge.transcript_final.connect(self._on_final)
+        self.bridge.turn_committed.connect(self._on_turn_committed)
         self.bridge.question_detected.connect(self._on_question)
+        self.bridge.answer_skipped.connect(self._on_answer_skipped)
+        self.bridge.manual_ask_rejected.connect(self._on_manual_ask_rejected)
+        self.bridge.session_cleared.connect(self._on_session_cleared)
         self.bridge.answer_started.connect(self._on_answer_started)
         self.bridge.answer_delta.connect(self._on_answer_delta)
         self.bridge.answer_done.connect(self._on_answer_done)
@@ -261,6 +408,22 @@ class OverlayWindow(QMainWindow):
             )
         elif self.view_model.state.session_state in {"idle", "error"}:
             self.request_start()
+
+    def _confirm_clear_session(self) -> None:
+        choice = QMessageBox.question(
+            self,
+            "Clear session?",
+            "This clears the transcript, current answer, and session notes, and "
+            "cancels any answer in progress. Listening will continue. This "
+            "cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice == QMessageBox.StandardButton.Yes:
+            self._run_future(
+                self.runtime.clear_session(),
+                no_result="The session could not be cleared.",
+            )
 
     def _toggle_pause(self) -> None:
         if self.view_model.state.session_state == "paused":
@@ -303,6 +466,7 @@ class OverlayWindow(QMainWindow):
                     "stt": self.config.stt.model_copy(update={"language": language})
                 }
             )
+            self.input_language.setCurrentText(language)
             self.runtime.config = self.config
             if self.view_model.state.session_state in {"listening", "paused"}:
                 self._run_future(self.runtime.restart(config=self.config))
@@ -333,6 +497,7 @@ class OverlayWindow(QMainWindow):
         self.language.blockSignals(True)
         self.language.setCurrentText(config.stt.language)
         self.language.blockSignals(False)
+        self.input_language.setCurrentText(config.stt.language)
         self.on_settings_saved(config, previous)
         self._render()
 
@@ -340,6 +505,23 @@ class OverlayWindow(QMainWindow):
         font = self.font()
         font.setPointSize(size)
         self.setFont(font)
+        self.heard.setFont(font)
+        self.heard.document().setDefaultFont(font)
+        self.answer.setFont(font)
+        self.answer.document().setDefaultFont(font)
+        QTimer.singleShot(0, self._sync_manual_action_heights)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_manual_action_heights()
+
+    def _sync_manual_action_heights(self) -> None:
+        action_height = self.language.height() or self.language.sizeHint().height()
+        central = self.centralWidget()
+        if central is None:
+            return
+        for button in central.findChildren(QPushButton):
+            button.setFixedHeight(action_height)
 
     def _run_future(self, future, *, no_result: str | None = None) -> None:
         def completed(result) -> None:
@@ -360,15 +542,6 @@ class OverlayWindow(QMainWindow):
 
         future.add_done_callback(completed)
 
-    def _regenerate_selected(self, style: str) -> None:
-        question_id = self.view_model.state.selected_question_id
-        if question_id is None:
-            return
-        self._run_future(
-            self.runtime.regenerate(style, question_id),
-            no_result="That question is no longer available for regeneration.",
-        )
-
     def _on_audio_level(self, event) -> None:
         self.view_model.apply(event)
         self._render()
@@ -381,8 +554,35 @@ class OverlayWindow(QMainWindow):
         self.view_model.apply(event)
         self._render()
 
+    def _on_turn_committed(self, event) -> None:
+        self.view_model.apply(event)
+        self._render()
+
     def _on_question(self, event) -> None:
         self.view_model.apply(event)
+        self._render()
+
+    def _on_answer_skipped(self, event) -> None:
+        self.view_model.apply(event)
+        self._render()
+
+    def _on_manual_ask_rejected(self, event) -> None:
+        self.view_model.apply(event)
+        self._render()
+
+    def _on_session_cleared(self) -> None:
+        self.view_model.apply(SessionCleared())
+        self.selection_state.clear()
+        if self.input_panel.isVisible():
+            self.close_input()
+        else:
+            self.input_text.clear()
+            self._input_source_turn_ids = ()
+        self.ask_selection_button.hide()
+        self._first_delta_pending = False
+        self._last_bridge_delta = None
+        self._rendered_turns = None
+        self._rendered_answer = None
         self._render()
 
     def _on_answer_started(self, event) -> None:
@@ -418,6 +618,184 @@ class OverlayWindow(QMainWindow):
     def _on_error(self, event) -> None:
         self.view_model.apply(event)
         self._render()
+
+    def _on_transcript_link(self, url) -> None:
+        action, _, raw_turn_id = url.toString().partition(":")
+        if not raw_turn_id.isdecimal():
+            return
+        turn_id = int(raw_turn_id)
+        row = next(
+            (item for item in self.view_model.turn_list.rows
+             if item.turn_id == turn_id),
+            None,
+        )
+        if action == "ask":
+            self.manual_controller.ask_turns((turn_id,))
+        elif action == "edit" and row is not None:
+            self.open_input(row.text, (turn_id,))
+
+    def _selection_released(self) -> None:
+        cursor = self.heard.textCursor()
+        if not cursor.hasSelection():
+            self.ask_selection_button.hide()
+            return
+        rows = self.view_model.turn_list.rows
+        document = self.heard.document()
+        selected_text = []
+        selected_rows = []
+        search_from = QTextCursor(document)
+        for row in rows:
+            row_cursor = document.find(row.text, search_from)
+            if row_cursor.isNull():
+                continue
+            start = max(cursor.selectionStart(), row_cursor.selectionStart())
+            end = min(cursor.selectionEnd(), row_cursor.selectionEnd())
+            if end > start:
+                fragment = QTextCursor(document)
+                fragment.setPosition(start)
+                fragment.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                selected_text.append(fragment.selectedText())
+                selected_rows.append(row)
+            search_from.setPosition(row_cursor.selectionEnd())
+        text = "\n".join(selected_text).strip()
+        if not selected_rows:
+            self.ask_selection_button.hide()
+            return
+        source_ids = tuple(row.turn_id for row in selected_rows)
+        lang = self.language.currentText()
+        self.selection_state.set(text, source_ids, lang)
+        self.view_model.turn_list.set_selection(text, source_ids, lang)
+        self.ask_selection_button.setVisible(bool(text.strip()))
+
+    def _ask_selection(self) -> None:
+        selection = self.selection_state.get()
+        self.manual_controller.ask_selection(
+            selection.text,
+            selection.source_turn_ids,
+            selection.lang,
+        )
+        self.ask_selection_button.hide()
+
+    def _show_transcript_menu(self, point: QPoint) -> None:
+        cursor = self.heard.cursorForPosition(point)
+        row_index = cursor.blockNumber()
+        rows = self.view_model.turn_list.rows
+        if row_index < 0 or row_index >= len(rows):
+            return
+        row = rows[row_index]
+        menu = QMenu(self)
+        menu.addAction("Ask this line", lambda: self.manual_controller.ask_turns((row.turn_id,)))
+        previous_count = min(3, row_index)
+        for count in range(1, previous_count + 1):
+            label = "Ask with previous line" if count == 1 else f"Ask with previous {count} lines"
+            ids = self.view_model.turn_list.ids_with_previous(row.turn_id, count)
+            menu.addAction(label, lambda turn_ids=ids: self.manual_controller.ask_turns(turn_ids))
+        menu.addAction("Edit and ask…", lambda: self.open_input(row.text, (row.turn_id,)))
+        menu.addAction("Copy text", lambda: QApplication.clipboard().setText(row.text))
+        menu.exec(self.heard.mapToGlobal(point))
+
+    def _on_transcript_scroll(self, value: int) -> None:
+        scrollbar = self.heard.verticalScrollBar()
+        is_up = scrollbar.maximum() - value > 6
+        self.view_model.turn_list.set_scrolled_up(is_up)
+        if not is_up:
+            self.view_model.turn_list.scroll_to_latest()
+        self._update_new_turns_button()
+
+    def _scroll_to_latest(self) -> None:
+        self.heard.verticalScrollBar().setValue(
+            self.heard.verticalScrollBar().maximum()
+        )
+        self.view_model.turn_list.scroll_to_latest()
+        self._update_new_turns_button()
+
+    def _update_new_turns_button(self) -> None:
+        count = self.view_model.turn_list.new_count
+        self.new_turns_button.setText(f"↓ {count} new")
+        self.new_turns_button.setVisible(count > 0)
+
+    def open_input(
+        self,
+        text: str | None = None,
+        source_turn_ids: tuple[int, ...] = (),
+    ) -> None:
+        if text is None:
+            self.input_language.setCurrentText(self.config.stt.language)
+            selection = self.selection_state.get()
+            if selection.text:
+                text = selection.text
+                source_turn_ids = selection.source_turn_ids
+                self.input_language.setCurrentText(selection.lang)
+            elif self.view_model.turn_list.rows:
+                latest = self.view_model.turn_list.rows[-1]
+                text = latest.text
+                source_turn_ids = (latest.turn_id,)
+            else:
+                text = ""
+        else:
+            self.input_language.setCurrentText(self.config.stt.language)
+        self._input_source_turn_ids = tuple(source_turn_ids)
+        self.input_text.setPlainText(text or "")
+        if not source_turn_ids:
+            self.input_language.setCurrentText(self.config.stt.language)
+        self.input_panel.show()
+        self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
+        self.show()
+        self.input_text.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def close_input(self) -> None:
+        self.input_text.clearFocus()
+        self.input_panel.hide()
+        self.input_text.clear()
+        self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
+        self.show()
+        self._input_source_turn_ids = ()
+        self._rendered_turns = None
+        self._render()
+
+    def _send_input(self) -> None:
+        text = self.input_text.toPlainText()
+        if self._input_source_turn_ids:
+            self.manual_controller.ask_selection(
+                text,
+                self._input_source_turn_ids,
+                self.input_language.currentText(),
+            )
+        else:
+            self.manual_controller.ask_text(text, self.input_language.currentText())
+        self.close_input()
+
+    def _paste_input(self) -> None:
+        self.input_text.insertPlainText(QApplication.clipboard().text())
+
+    def _show_hotkey_help(self) -> None:
+        shortcuts = (
+            ("Ask last line", self.config.hotkeys.ask_last_one),
+            ("Ask configured number of lines", self.config.hotkeys.ask_last),
+            ("Ask selected text", self.config.hotkeys.ask_selected),
+            ("Open type box", self.config.hotkeys.open_input),
+            ("Stop answer", self.config.hotkeys.cancel),
+            ("Regenerate answer", self.config.hotkeys.regenerate),
+        )
+        text = "\n".join(
+            f"{label}: {self._format_hotkey(combo) if combo else 'disabled'}"
+            for label, combo in shortcuts
+        )
+        QToolTip.showText(
+            QCursor.pos(),
+            text,
+            self.help_button,
+            self.help_button.rect(),
+            10000,
+        )
+
+    @staticmethod
+    def _format_hotkey(combo: str) -> str:
+        return " + ".join(part.title() if part != "ctrl" else "Ctrl" for part in combo.split("+"))
+
+    @classmethod
+    def _hotkey_tooltip(cls, label: str, combo: str) -> str:
+        return f"{label} ({cls._format_hotkey(combo)})" if combo else label
 
     def _tick(self) -> None:
         self.view_model.tick()
@@ -462,52 +840,101 @@ class OverlayWindow(QMainWindow):
         self.banner.setText(banner)
         self.banner.setToolTip(state.banner_tooltip)
         self.banner.setVisible(bool(banner))
-        heard_key = (tuple(state.heard), state.partial)
-        if self._rendered_heard != heard_key:
-            heard_text = "\n".join(state.heard)
-            if state.partial:
-                heard_lines = "<br>".join(html.escape(line) for line in state.heard)
-                heard_text = (
-                    f"{heard_lines}<br><i>{html.escape(state.partial)}</i>"
-                    if heard_lines
-                    else f"<i>{html.escape(state.partial)}</i>"
-                )
-                self.heard.setHtml(heard_text)
-            else:
-                self.heard.setPlainText(heard_text)
-            self.heard.moveCursor(QTextCursor.MoveOperation.End)
-            self.heard.ensureCursorVisible()
-            self._rendered_heard = heard_key
-        question = (
-            tuple(item.question_id for item in state.questions)
+        rows = self.view_model.turn_list.rows
+        turns_key = tuple(
+            (row.turn_id, row.text, row.lang, row.outcome, row.status, row.reason)
+            for row in rows
         )
-        if question != self._rendered_question_ids:
-            while self.questions_layout.count():
-                item = self.questions_layout.takeAt(0)
-                widget = item.widget()
-                if widget is not None:
-                    widget.deleteLater()
-            self._question_strips.clear()
-            for card in state.questions:
-                strip = QuestionStrip(
-                    card,
-                    lambda question_id: self._select_question(question_id),
-                    self.questions_container,
+        if self._rendered_turns != turns_key:
+            scrollbar = self.heard.verticalScrollBar()
+            old_scroll = scrollbar.value()
+            fragments = []
+            for row in rows:
+                status_text = {
+                    "question": "Q",
+                    "unclear": "Q·AI",
+                    "manual": "Q·M",
+                    "answering": "answering",
+                    "answered": "answered",
+                    "not_answered": "not answered",
+                    "aborted": "stopped",
+                    "superseded": "replaced",
+                }.get(row.status, row.status)
+                if row.status == "not_answered":
+                    background, border, ask_color = "#49371c", "#ef9f32", "#ffb84d"
+                elif row.reason == "manual" or row.status == "manual":
+                    background, border, ask_color = "#20364a", "#63aee8", "#d7e1eb"
+                elif row.status in {"question", "answering", "answered"}:
+                    background, border, ask_color = "#20372d", "#55d69a", "#d7e1eb"
+                else:
+                    background, border, ask_color = "#252c35", "#465262", "#d7e1eb"
+                ask_style = (
+                    "background:#df8d26;color:#171b22;font-weight:bold;"
+                    "padding:3px 8px;border-radius:4px;text-decoration:none"
+                    if row.status == "not_answered"
+                    else f"color:{ask_color};border:1px solid {border};"
+                    "padding:3px 8px;border-radius:4px;text-decoration:none"
                 )
-                self._question_strips[card.question_id] = strip
-                self.questions_layout.addWidget(strip)
-            self._rendered_question_ids = question
-        for card in state.questions:
-            strip = self._question_strips.get(card.question_id)
-            if strip is not None:
-                strip.update_card(card, card.question_id == state.selected_question_id)
+                if row.reason == "manual":
+                    status_text = (
+                        "Q·M"
+                        if row.status == "manual"
+                        else f"Q·M · {status_text}"
+                    )
+                elif row.reason == "llm_gate":
+                    status_text = (
+                        "Q·AI"
+                        if row.status in {"question", "unclear"}
+                        else f"Q·AI · {status_text}"
+                    )
+                fragments.append(
+                    f'<p style="margin:3px 1px;padding:9px 7px;min-height:36px;'
+                    f'background:{background};border-left:3px solid {border};">'
+                    f'<span style="color:#a4afbd">{row.turn_id} · '
+                    f'{html.escape(status_text)}</span> &nbsp;'
+                    f'{html.escape(row.text)}'
+                    f' &nbsp; <a href="ask:{row.turn_id}" title="Ask this line" '
+                    f'style="{ask_style}">Ask</a>'
+                    f' &nbsp; <a href="edit:{row.turn_id}" title="Edit and ask" '
+                    'style="display:inline-block;color:#d7e1eb;background:#354354;'
+                    'border:1px solid #53667c;padding:1px 5px;border-radius:4px;'
+                    'text-decoration:none;font-size:13px">✏</a>'
+                    "</p>"
+                )
+            self.heard.setHtml("".join(fragments))
+            if self.view_model.turn_list.hovered or self.view_model.turn_list.scrolled_up:
+                scrollbar.setValue(min(old_scroll, scrollbar.maximum()))
+            else:
+                scrollbar.setValue(scrollbar.maximum())
+                self.view_model.turn_list.scroll_to_latest()
+            self._rendered_turns = turns_key
+        self.partial_label.setText(
+            "<b>LIVE · UNFINISHED</b><br>"
+            f"<i>{html.escape(state.partial)}</i>"
+            if state.partial
+            else ""
+        )
+        self.partial_label.setVisible(bool(state.partial))
         answer = state.answer.replace(" -  ", " •  ")
         if answer != self._rendered_answer:
             self.answer.setPlainText(answer)
             self.answer.moveCursor(QTextCursor.MoveOperation.End)
             self.answer.ensureCursorVisible()
             self._rendered_answer = answer
+        asked = (
+            f'"{state.question}"  [{state.question_reason}]'
+            if state.question
+            else ""
+        )
+        self.asked_question.setText(asked)
+        self.asked_question.setToolTip(state.question)
+        self._update_new_turns_button()
+        self.ask_selection_button.setVisible(
+            self.ask_selection_button.isVisible()
+            and bool(self.selection_state.get().text.strip())
+        )
         self.timing.setText(state.timing_text)
+        self.timing.setVisible(bool(state.timing_text))
         self.start_button.setText(
             "Stop"
             if state.session_state in {"listening", "paused"}
@@ -515,7 +942,13 @@ class OverlayWindow(QMainWindow):
         )
         busy = state.session_state in {"starting", "stopping"}
         self.start_button.setEnabled(not busy)
-        for control in (self.mode, self.language, self.notes_button, self.settings_button):
+        for control in (
+            self.mode,
+            self.language,
+            self.clear_button,
+            self.notes_button,
+            self.settings_button,
+        ):
             control.setEnabled(not busy)
         self.backend.setEnabled(
             not busy and state.session_state in {"listening", "paused"}
@@ -538,10 +971,6 @@ class OverlayWindow(QMainWindow):
                 self.banner.show()
         self.state_changed.emit(state.session_state)
         self.update()
-
-    def _select_question(self, question_id: str) -> None:
-        if self.view_model.select_question(question_id):
-            self._render()
 
     def set_demo_mode(self) -> None:
         self.demo_mode = True
@@ -598,6 +1027,29 @@ class OverlayWindow(QMainWindow):
         self.hide()
 
 
+class TranscriptBrowser(QTextBrowser):
+    selection_released = Signal()
+    contextMenuRequested = Signal(object)
+    hover_changed = Signal(bool)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.selection_released.emit()
+
+    def contextMenuEvent(self, event) -> None:
+        self.contextMenuRequested.emit(event.pos())
+        event.accept()
+
+    def enterEvent(self, event) -> None:
+        self.hover_changed.emit(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.hover_changed.emit(False)
+        super().leaveEvent(event)
+
+
 class DraggableHeader(QWidget):
     def __init__(self, window: OverlayWindow) -> None:
         super().__init__(window)
@@ -624,59 +1076,6 @@ class DraggableHeader(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         self._drag_offset = None
         super().mouseReleaseEvent(event)
-
-
-class QuestionStrip(QFrame):
-    def __init__(self, card, on_select, parent=None) -> None:
-        super().__init__(parent)
-        self.question_id = card.question_id
-        self._on_select = on_select
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
-        self.question_label = QLabel()
-        self.question_label.setWordWrap(True)
-        self.reason_label = QLabel()
-        self.reason_label.setObjectName("muted")
-        self.status_label = QLabel()
-        self.status_label.setObjectName("muted")
-        for label in (self.question_label, self.reason_label, self.status_label):
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        content = QVBoxLayout(self)
-        content.setContentsMargins(8, 4, 8, 4)
-        content.setSpacing(1)
-        row = QHBoxLayout()
-        row.addWidget(self.question_label, 1)
-        row.addWidget(self.reason_label)
-        content.addLayout(row)
-        content.addWidget(self.status_label)
-        self.update_card(card, False)
-
-    def update_card(self, card, selected: bool) -> None:
-        self.question_label.setText(card.text or "(question)")
-        self.reason_label.setText(f"[{card.reason}]" if card.reason else "")
-        status_text = {
-            "waiting": "Waiting for answer",
-            "answering": "Answering…",
-            "answered": "Answered",
-            "cancelled": "Cancelled",
-            "failed": "Answer failed",
-            "refused": "Claude declined",
-            "superseded": "Replaced by a newer answer",
-        }.get(card.status, card.status)
-        self.status_label.setText(status_text)
-        background = "#45402b" if selected else "#252c35"
-        border = "#edc45c" if selected else "#465262"
-        self.setStyleSheet(
-            f"QuestionStrip {{ background: {background}; border: 1px solid {border}; "
-            "border-radius: 5px; }"
-        )
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._on_select(self.question_id)
-            event.accept()
-            return
-        super().mousePressEvent(event)
 
 
 class QProgressLevel(QWidget):

@@ -13,7 +13,7 @@ from typing import Literal
 
 from .config import AppConfig
 from .event_bus import EventBus
-from .events import ErrorEvent
+from .events import ErrorEvent, SessionCleared
 from .llm.prompts import PromptError, load_prompt
 from .llm.session_context import ContextDocument, SessionContext
 from .session import ListeningSession
@@ -149,6 +149,20 @@ class CoreRuntime:
             await session.stop()
             if self._session is session:
                 self._set_session(None)
+
+    def clear_session(self) -> Future:
+        return self._submit(self._clear_session())
+
+    async def _clear_session(self) -> None:
+        if self._command_lock is None:
+            raise RuntimeError("Core runtime is not initialized.")
+        async with self._command_lock:
+            session = self._session
+            if session is None:
+                self.session_context.clear()
+            else:
+                session.clear_session()
+            self.event_bus.publish(SessionCleared())
 
     def restart(
         self,
@@ -301,6 +315,16 @@ class CoreRuntime:
             session = self._session
             manager = session.manager if session is not None else None
             return manager.active_backend if manager is not None else None
+
+    def manual_aggregator(self):
+        with self._state_lock:
+            session = self._session
+            return session.aggregator if session is not None else None
+
+    def answer_service(self):
+        with self._state_lock:
+            session = self._session
+            return session.service if session is not None else None
 
     def shutdown(self, timeout_s: float = 5) -> bool:
         started = time.monotonic()

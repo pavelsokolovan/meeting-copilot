@@ -44,7 +44,7 @@ No layer is 100% alone. Together: automatic catches most, manual catches the res
 3. **`AnswerSkipped` has no consumer.** The UI must use it to mark a turn as not answered and make **Ask** prominent.
 4. **`ask_text` can duplicate text in the prompt.** It adds a *new* THEM turn, while `history_before(turn_id)` returns all older turns. If the user selects part of an existing line, that line is in the history and the selection is also the question. → selection asks must exclude the source turns (5.3).
 5. **Turn list for the UI has no event.** `on_turn` is a callback, not an event. The UI (and a future WebSocket bridge) need `TurnCommitted` (5.2).
-6. **Manual always supersedes the active answer** (`reason="manual"` bypasses duplicate suppression). Correct for speed, but an accidental click would destroy a good answer. → recoverable "previous answer" (6.9).
+6. **Manual always supersedes the active answer** (`reason="manual"` bypasses duplicate suppression). The UI shows only the latest answer; an earlier HEARD line can be asked again when needed.
 7. **Misses are only counted** (`dropped`), not recorded (section 8).
 
 ## 4. Decisions
@@ -151,13 +151,14 @@ Validate in `config.py` (pydantic, `extra="forbid"`): known names, parsable comb
 
 ```
 ┌ ● Listening  [Deepgram]  [Mode ▾]  [uk ▾] ─────────────────┐
+│                                         [ Clear ] [ Notes ] [Settings] │
 │ HEARD                                                       │
 │ ▍ 12:01  Розкажіть про ваш досвід        Q       [ Ask ] ✎ │
 │ ▍ 12:02  Ви працюєте з Python     not answered   [ Ask ] ✎ │  ← orange bar, filled button
 │ ▍ 12:02  А скільки це коштує             Q       [ Ask ] ✎ │
 │                                         [ ↓ 2 new ]         │
 │ [ Ask last ] [ Last 2 ] [ Last 3 ] [ Type… ] [ Stop ]      │
-│ ANSWER   asked: "Ви працюєте з Python"  [manual]  ◀ Previous │
+│ ANSWER   asked: "Ви працюєте з Python"  [manual]             │
 │  • …streaming answer…                                       │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -214,8 +215,9 @@ Keep the last `detect.retain_turns` rows (default 20).
 ### 6.9 Feedback and safety
 - `AnswerSkipped` → row turns orange with **Ask** filled. No popup, no sound.
 - `ManualAskRejected` → toast for about 2 s: "Nothing to answer yet" / "Select some of their speech".
-- Manual ask replaces a streaming answer without a dialog. The ANSWER header shows the asked question and a reason chip (`auto`, `AI-checked`, `manual`).
-- **◀ Previous** in the ANSWER header restores the previous answer text (UI keeps the last 5 answers in memory, keyed by `question_id`). This makes an accidental click harmless.
+- Manual ask replaces a streaming answer without a dialog. The ANSWER header shows only the latest asked question and its reason (`auto`, `AI-checked`, `manual`).
+- Earlier questions remain available in HEARD. Asking an earlier row or selected transcript text requests a fresh answer; the UI does not keep a separate answer-navigation history.
+- **Clear** asks for confirmation, then clears transcript rows, the current question and answer, conversation history, session notes, selections, and any in-progress answer. Listening continues. Opted-in miss records already written to disk are not deleted.
 - Hotkey registration failure → `StatusChanged("hotkeys", "error", detail)` and a one-line banner naming the key.
 
 ### 6.10 Window behavior (does not disturb the call)
@@ -264,7 +266,7 @@ Also run the same sentences through Deepgram (live or `tools/replay.py`) to see 
 - `TurnCommitted` outcomes for `question / unclear / dropped / manual`.
 - Selection ask: source turns excluded from prompt history, selected text present exactly once.
 - Hotkey config parsing, duplicate detection, conflict handling with a fake `HotkeyBackend`.
-- `TurnListModel` (Qt-free view-model): `unclear → skipped → manual answered`; superseded answer; last-5 answers kept; selection stored by `turn_id` survives new rows; auto-scroll pauses while hovered.
+- `TurnListModel` (Qt-free view-model): `unclear → skipped → manual answered`; only the latest question and answer are displayed; selection stored by `turn_id` survives new rows; auto-scroll pauses while hovered.
 - Menu and button definitions map to the expected controller calls (Last 2 → `ask_last(2)`, "with previous 2 lines" → `ask_turns` of 3 ids, and so on).
 
 **UI (Qt offscreen, if `pytest-qt` is added; otherwise only the view-model)**
@@ -277,7 +279,7 @@ Also run the same sentences through Deepgram (live or `tools/replay.py`) to see 
 4. Drag over part of a line → **Ask ▶** → only that text is answered, the source line is not duplicated in the prompt (check the debug log).
 5. Right-click a row → **Ask with previous line**.
 6. **✎** → fix a word → **Send**.
-7. Click **Ask** during streaming → old answer replaced; **◀ Previous** brings it back.
+7. Click **Ask** on an earlier HEARD row during streaming → its answer replaces the current answer. Selecting earlier transcript text and clicking **Ask ▶** also requests a fresh answer.
 8. While the list is filling, move the mouse over it → rows stop jumping; **↓ N new** appears.
 9. Click overlay buttons while Zoom is focused → Zoom keeps keyboard focus.
 10. Repeat the key actions with the hotkeys; same results.
@@ -288,18 +290,20 @@ Also run the same sentences through Deepgram (live or `tools/replay.py`) to see 
 2. A missed Ukrainian question can be sent in **one click** (row **Ask**, or **Ask last**), and in at most two clicks in every other case.
 3. `<skip>` text never appears on screen; skipped turns are orange with a filled **Ask**.
 4. Buttons, menus, gestures and hotkeys all go through `ManualAskController` (no duplicated logic).
-5. Manual ask never blocks the UI and never opens a confirmation dialog; an accidental replacement is undone with **◀ Previous**.
+5. Manual ask never blocks the UI and never opens a confirmation dialog; an earlier question can be asked again from HEARD.
 6. A failed manual ask always gives visible feedback.
 7. Clicking the overlay does not take keyboard focus from Zoom/Meet (except while the input box is open).
 8. `python -m pytest -q` passes; new tests cover sections 5 and 10.
 9. With `record_misses = false`, M7a writes no transcript text.
+10. Confirmed **Clear** removes current in-memory session content and notes, cancels an active answer, and keeps listening.
 
 ## 12. Risks
 
 | Risk | Mitigation |
 |---|---|
 | Overlay steals focus and disturbs the call | No-activate window (D6), manual test 9, input box is the only exception |
-| Accidental click replaces a good answer | No dialog, but **◀ Previous** and last-5 answers kept |
+| Accidental click replaces a good answer | Keep the latest answer only; ask the earlier HEARD row again if needed |
+| Accidental session clear | Show a confirmation dialog with **No** as the default choice |
 | Rows jump while aiming | Hover/scroll pause, fixed row heights, **↓ N new** pill |
 | Global hotkeys flagged by antivirus or clashing with Zoom/Meet | Configurable combos, swappable backend, README note |
 | Gate cost grows on chatty calls | Count `llm_gate` calls and `<skip>` rate in the detection summary log; raise gating word minimum if needed |
@@ -317,8 +321,8 @@ System tray, full settings dialog, pause, opacity/font controls, WebSocket bridg
 2. `events.py`: `ManualAskRejected`, `TurnCommitted`; publish them in `TurnAggregator` (+ tests).
 3. `ask_text(..., source_turn_ids)` duplicate fix (+ test).
 4. `manual.py` controller, `MANUAL_ACTIONS` registry and registry test.
-5. `TurnListModel` view-model (Qt-free) with hover-pause, stable selection, last-5 answers (+ tests).
-6. PySide6 overlay: HEARD rows with **Ask** and **✎**, footer buttons, **Ask ▶** selection popup, right-click menu, input box, toast, **◀ Previous**, no-activate window.
+5. `TurnListModel` view-model (Qt-free) with hover-pause, stable selection, and latest-question-only state (+ tests).
+6. PySide6 overlay: HEARD rows with **Ask** and **✎**, footer buttons, **Ask ▶** selection popup, right-click menu, input box, toast, latest-answer display, no-activate window.
 7. `[hotkeys]` config + `HotkeyBackend` + tests with a fake backend; wire to the controller; tooltips with hotkeys.
 8. Windows 10 manual checklist (section 10).
 9. Optional: `MissRecorder` and `tools/misses_to_cases.py`.

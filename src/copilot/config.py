@@ -5,7 +5,14 @@ import re
 from typing import Literal
 import tomllib
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 
 class ConfigError(Exception):
@@ -52,6 +59,9 @@ class DetectSettings(BaseModel):
 
     mode: Literal["questions", "answer_all"]
     merge_window_s: float = Field(gt=0, le=60)
+    manual_last_turns: int = Field(default=2, ge=1, le=3)
+    retain_turns: int = Field(default=20, ge=1, le=200)
+    record_misses: bool = False
 
 
 class LlmSettings(BaseModel):
@@ -70,12 +80,20 @@ class LlmSettings(BaseModel):
     user_language: Literal["pl", "en", "ru", "uk"] = "en"
 
 
+class PrivacySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    allow_transcript_logging: bool = False
+
+
 class UiSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     opacity: float = Field(gt=0, le=1)
     font_size: int = Field(gt=0, le=72)
-    hotkeys: "HotkeySettings" = Field(default_factory=lambda: HotkeySettings())
+    hotkeys: "LegacyHotkeySettings" = Field(
+        default_factory=lambda: LegacyHotkeySettings()
+    )
 
 
 _HOTKEY_NAMES = (
@@ -87,7 +105,7 @@ _HOTKEY_NAMES = (
 )
 
 
-class HotkeySettings(BaseModel):
+class LegacyHotkeySettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     toggle_overlay: str = "ctrl+shift+f8"
@@ -124,6 +142,68 @@ class HotkeySettings(BaseModel):
         return value
 
 
+_MANUAL_HOTKEY_NAMES = (
+    "ask_last_one",
+    "ask_last",
+    "ask_selected",
+    "open_input",
+    "cancel",
+    "regenerate",
+)
+
+
+class HotkeySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ask_last_one: str = "ctrl+alt+q"
+    ask_last: str = "ctrl+alt+a"
+    ask_selected: str = "ctrl+alt+s"
+    open_input: str = "ctrl+alt+t"
+    cancel: str = "ctrl+alt+x"
+    regenerate: str = "ctrl+alt+r"
+
+    @field_validator(*_MANUAL_HOTKEY_NAMES)
+    @classmethod
+    def validate_hotkey(cls, value: str) -> str:
+        if not value:
+            return value
+        parts = value.split("+")
+        modifiers = {"ctrl", "alt", "shift", "win"}
+        if (
+            value != value.lower()
+            or len(parts) != len(set(parts))
+            or any(not part for part in parts)
+        ):
+            raise ValueError("hotkeys must be lowercase and contain no duplicates")
+        keys = [part for part in parts if part not in modifiers]
+        if len(keys) != 1 or not modifiers.intersection(parts):
+            raise ValueError("hotkey requires a modifier and exactly one key")
+        key = keys[0]
+        if not (
+            re.fullmatch(r"[a-z0-9]", key)
+            or re.fullmatch(r"f(?:[1-9]|1[0-9]|2[0-4])", key)
+            or key == "space"
+        ):
+            raise ValueError("hotkey key must be a-z, 0-9, f1-f24, or space")
+        return value
+
+    @model_validator(mode="after")
+    def validate_unique_combinations(self) -> "HotkeySettings":
+        seen: dict[frozenset[str], str] = {}
+        for name in _MANUAL_HOTKEY_NAMES:
+            combination = getattr(self, name)
+            if not combination:
+                continue
+            normalized = frozenset(combination.split("+"))
+            previous = seen.get(normalized)
+            if previous is not None:
+                raise ValueError(
+                    f"{name} duplicates the hotkey configured for {previous}"
+                )
+            seen[normalized] = name
+        return self
+
+
 
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -133,6 +213,30 @@ class AppConfig(BaseModel):
     detect: DetectSettings
     llm: LlmSettings
     ui: UiSettings
+    hotkeys: HotkeySettings = Field(default_factory=HotkeySettings)
+    privacy: PrivacySettings = Field(default_factory=PrivacySettings)
+
+    @model_validator(mode="after")
+    def validate_all_hotkeys_unique(self) -> "AppConfig":
+        seen: dict[frozenset[str], str] = {}
+        groups = (
+            ("ui.hotkeys", self.ui.hotkeys),
+            ("hotkeys", self.hotkeys),
+        )
+        for prefix, settings in groups:
+            for name in type(settings).model_fields:
+                combination = getattr(settings, name)
+                if not combination:
+                    continue
+                normalized = frozenset(combination.split("+"))
+                previous = seen.get(normalized)
+                if previous is not None:
+                    raise ValueError(
+                        f"{prefix}.{name} duplicates the hotkey configured for "
+                        f"{previous}"
+                    )
+                seen[normalized] = f"{prefix}.{name}"
+        return self
 
 
 DEFAULT_CONFIG_PATH = Path("config.toml")
