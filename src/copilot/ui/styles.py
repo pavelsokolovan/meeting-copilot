@@ -40,7 +40,8 @@ QLabel#turnStatus[answered="true"] {{
   color: {OK}; font-size: 13px; font-weight: bold;
 }}
 QLabel#muted {{ color: {MUTED}; font-size: 12px; }}
-QLabel#banner {{ color: {WARNING}; background: {SURFACE}; padding: 7px 8px; border-radius: 8px; }}
+QFrame#banner {{ background: {SURFACE}; border-radius: 8px; }}
+QLabel#bannerText {{ color: {WARNING}; padding: 7px 8px; }}
 QLabel#liveTranscript {{ color: {MUTED}; font-style: italic; padding: 4px 8px; }}
 QFrame#answerCard {{
   background: {SURFACE}; border: 1px solid {BUTTON}; border-radius: 8px;

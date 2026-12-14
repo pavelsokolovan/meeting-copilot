@@ -19,7 +19,7 @@ _OVERRIDE_FIELDS = {
     "audio": {"output_device"},
     "stt": {"backend", "language", "local"},
     "detect": {"auto_answer"},
-    "llm": {"model", "mode", "user_language"},
+    "llm": {"model", "mode"},
     "ui": {"font_size", "opacity"},
 }
 _GEOMETRY_FIELDS = {"x", "y", "width", "height"}
@@ -98,6 +98,9 @@ class UserSettingsStore:
             raise ValueError("invalid override section")
         cleaned: dict[str, dict[str, Any]] = {}
         for section, values in overrides.items():
+            if section == "llm" and isinstance(values, dict):
+                values = dict(values)
+                values.pop("user_language", None)
             if not isinstance(values, dict) or set(values) - _OVERRIDE_FIELDS[section]:
                 raise ValueError(f"invalid {section} overrides")
             if section == "stt" and "local" in values:

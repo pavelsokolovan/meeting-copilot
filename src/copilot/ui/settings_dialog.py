@@ -15,8 +15,10 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..config import AppConfig
@@ -54,7 +56,6 @@ class SettingsDialog(QDialog):
         self.language = self._combo(_LANGUAGES, config.stt.language)
         self.llm_model = QLineEdit(config.llm.model)
         self.mode = self._combo(_MODES, config.llm.mode)
-        self.user_language = self._combo(_LANGUAGES, config.llm.user_language)
         self.auto_answer = QComboBox()
         self.auto_answer.addItems(["No", "Yes"])
         self.auto_answer.setCurrentText("Yes" if config.detect.auto_answer else "No")
@@ -72,7 +73,6 @@ class SettingsDialog(QDialog):
         form.addRow("STT language", self.language)
         form.addRow("Claude model", self.llm_model)
         form.addRow("Answer mode", self.mode)
-        form.addRow("User language", self.user_language)
         form.addRow("Auto-detect & send questions", self.auto_answer)
         form.addRow("Overlay font size", self.font_size)
         form.addRow("Overlay opacity", self.opacity)
@@ -112,12 +112,24 @@ class SettingsDialog(QDialog):
         )
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
+
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.addLayout(form)
+        body_layout.addLayout(key_box)
+        body_layout.addWidget(usage)
+        body_layout.addWidget(self.apply_notice)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(body)
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addLayout(key_box)
-        layout.addWidget(usage)
-        layout.addWidget(self.apply_notice)
+        layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
+        if self.screen().availableGeometry().height():
+            self.setMaximumHeight(self.screen().availableGeometry().height() - 20)
         self._devices_future: Future | None = None
         self._device_timer = QTimer(self)
         self._device_timer.timeout.connect(self._check_devices)
@@ -218,7 +230,6 @@ class SettingsDialog(QDialog):
             "llm": {
                 "model": self.llm_model.text().strip(),
                 "mode": self.mode.currentText(),
-                "user_language": self.user_language.currentText(),
             },
             "ui": {
                 "font_size": self.font_size.value(),

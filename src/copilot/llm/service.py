@@ -144,7 +144,6 @@ class AnswerService:
             documents=answer_input.documents,
             history=answer_input.history,
             question=answer_input.question,
-            user_language=self.settings.user_language,
             style=style,
         )
 

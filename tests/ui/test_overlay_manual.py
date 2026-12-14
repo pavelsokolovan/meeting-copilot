@@ -182,6 +182,38 @@ def test_ask_hint_describes_hover_action(window):
     assert widget.ask_hint.text() == "Hover a line, then click Ask"
 
 
+def test_banner_can_be_dismissed(window):
+    app, bus, _, widget = window
+    widget.show()
+    message = "Global hotkey ctrl+alt+r for regenerate is unavailable."
+    bus.publish(StatusChanged("hotkeys", "error", message))
+    app.processEvents()
+    assert widget.banner_container.isVisible()
+    assert widget.banner.text() == message
+
+    widget._dismiss_banner()
+    app.processEvents()
+    assert widget.banner_container.isHidden()
+
+    bus.publish(StatusChanged("session", "idle", ""))
+    app.processEvents()
+    assert widget.banner_container.isHidden()
+
+
+def test_main_menu_keeps_notes_and_settings_separate(window, monkeypatch):
+    _, _, _, widget = window
+    calls = []
+    monkeypatch.setattr(widget, "_show_notes", lambda: calls.append("notes"))
+    monkeypatch.setattr(widget, "_show_settings", lambda: calls.append("settings"))
+
+    menu = widget._create_main_menu()
+    actions = {action.text().replace("\t", " ").strip(): action for action in menu.actions()}
+    actions["Session notes…"].trigger()
+    actions["Settings…"].trigger()
+
+    assert calls == ["notes", "settings"]
+
+
 @pytest.mark.parametrize(
     ("busy_state", "ready_state"),
     [("starting", "listening"), ("stopping", "idle")],

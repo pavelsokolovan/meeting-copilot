@@ -142,9 +142,7 @@ def run_overlay(foundation) -> int:
             runtime.set_mode(config.llm.mode)
 
     def show_notes() -> None:
-        from .context_dialog import ContextDialog
-
-        ContextDialog(runtime.session_context, runtime, window_ref["window"]).exec()
+        window_ref["window"]._show_notes()
 
     def show_settings() -> None:
         window_ref["window"]._show_settings()
@@ -247,6 +245,8 @@ def run_overlay(foundation) -> int:
     )
     hotkeys_ref["hotkeys"] = hotkeys
     window.show()
+    if not getattr(window, "demo_mode", False):
+        window.show_notes_card()
     app.aboutToQuit.connect(quit_app)
     return app.exec()
 

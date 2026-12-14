@@ -115,7 +115,6 @@ def test_language_helper_and_regeneration_request_variants():
         documents=(),
         history=(),
         question=question,
-        user_language="en",
     )
     same_language = build_request(
         prompt=prompt,
@@ -124,7 +123,6 @@ def test_language_helper_and_regeneration_request_variants():
         documents=(),
         history=(),
         question=QuestionDetected("Hi?", "manual", 1, 1, lang="en"),
-        user_language="en",
     )
     shorter = build_request(
         prompt=prompt,
@@ -145,9 +143,8 @@ def test_language_helper_and_regeneration_request_variants():
         style="longer",
     )
 
-    assert "Translate the question into English." in request.user_text
     assert "Suggest the reply in Polish." in request.user_text
-    assert "Translate the question" not in same_language.user_text
+    assert "Suggest the reply in English." in same_language.user_text
     assert "At most 2 bullets, 25 words." in shorter.user_text
     assert longer.max_tokens == 600
     assert "Up to 6 bullets, 150 words." in longer.user_text

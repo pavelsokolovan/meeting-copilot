@@ -18,7 +18,7 @@ class TrayController:
         self.listen_action = self.menu.addAction("Start listening")
         self.pause_action = self.menu.addAction("Pause")
         self.menu.addSeparator()
-        self.notes_action = self.menu.addAction("Notes…")
+        self.notes_action = self.menu.addAction("Session notes…")
         self.settings_action = self.menu.addAction("Settings…")
         self.menu.addSeparator()
         self.quit_action = self.menu.addAction("Quit")

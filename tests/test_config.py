@@ -52,16 +52,17 @@ def test_valid_config_loads(tmp_path):
     assert config.audio.sample_rate == 16000
     assert config.stt.language == "pl"
     assert config.llm.mode == "sales"
-    assert config.llm.user_language == "en"
 
 
-def test_llm_user_language_is_configurable(tmp_path):
+def test_removed_llm_user_language_is_ignored_for_existing_config(tmp_path):
     text = VALID_CONFIG.replace(
         'mode = "sales"\n',
         'mode = "sales"\nuser_language = "uk"\n',
     )
 
-    assert load_config(write_config(tmp_path, text)).llm.user_language == "uk"
+    config = load_config(write_config(tmp_path, text))
+
+    assert config.llm.mode == "sales"
 
 
 def test_missing_llm_mode_defaults_to_meeting_copilot(tmp_path):
@@ -69,15 +70,6 @@ def test_missing_llm_mode_defaults_to_meeting_copilot(tmp_path):
 
     assert load_config(write_config(tmp_path, text)).llm.mode == "meeting_copilot"
 
-
-def test_invalid_llm_user_language_is_rejected(tmp_path):
-    text = VALID_CONFIG.replace(
-        'mode = "sales"\n',
-        'mode = "sales"\nuser_language = "de"\n',
-    )
-
-    with pytest.raises(ConfigError, match="user_language"):
-        load_config(write_config(tmp_path, text))
 
 
 @pytest.mark.parametrize(

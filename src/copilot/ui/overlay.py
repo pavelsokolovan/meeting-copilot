@@ -31,11 +31,13 @@ from PySide6.QtWidgets import (
 from .context_dialog import ContextDialog
 from .answer_card import AnswerCard
 from .footer import OverlayFooter
+from .notes_card import NotesCard
 from .settings_dialog import SettingsDialog
 from .styles import APP_STYLE, OK
 from .transcript import TranscriptList
 from .viewmodel import OverlayViewModel
 from ..events import ErrorEvent, SessionCleared
+from ..llm.session_context import SessionContext
 
 
 _MODES = ("meeting_copilot", "sales", "language_helper", "interview_practice", "notes")
@@ -85,6 +87,8 @@ class OverlayWindow(QMainWindow):
             selection_state = SelectionState()
         self.manual_controller = manual_controller
         self.selection_state = selection_state
+        if not hasattr(self.runtime, "session_context"):
+            self.runtime.session_context = SessionContext()
         self.view_model = OverlayViewModel(
             configured_backend=config.stt.backend,
             retain_turns=config.detect.retain_turns,
@@ -94,6 +98,8 @@ class OverlayWindow(QMainWindow):
         self._rendered_turns: tuple[tuple, ...] | None = None
         self._session_clock_start: datetime | None = None
         self.demo_mode = False
+        self._notes_card_visible = False
+        self._dismissed_banner_text = ""
         self.setWindowTitle("Meeting Copilot")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -117,6 +123,36 @@ class OverlayWindow(QMainWindow):
         self.setWindowOpacity(config.ui.opacity)
         self._apply_font_size(config.ui.font_size)
         self._render()
+
+    def _add_banner(self, root) -> None:
+        container = QFrame()
+        container.setObjectName("banner")
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.banner = QLabel()
+        self.banner.setTextFormat(Qt.TextFormat.PlainText)
+        self.banner.setObjectName("bannerText")
+        self.banner.setWordWrap(True)
+        layout.addWidget(self.banner, 1)
+        self.banner_close = QPushButton("×")
+        self.banner_close.setObjectName("iconButton")
+        self.banner_close.setAccessibleName("Dismiss warning")
+        self.banner_close.setFixedSize(32, 32)
+        self.banner_close.clicked.connect(self._dismiss_banner)
+        layout.addWidget(self.banner_close)
+        container.hide()
+        self.banner_container = container
+        root.addWidget(container)
+
+    def _dismiss_banner(self) -> None:
+        text = self.banner.text()
+        self._dismissed_banner_text = text
+        self.banner_container.hide()
+        if self.view_model.state.banner == text:
+            self.view_model.state.banner = ""
+        if self.view_model.state.error == text:
+            self.view_model.state.error = ""
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -196,12 +232,12 @@ class OverlayWindow(QMainWindow):
         header.addLayout(controls)
         header.addLayout(actions)
         root.addWidget(self.header)
-        self.banner = QLabel()
-        self.banner.setTextFormat(Qt.TextFormat.PlainText)
-        self.banner.setObjectName("banner")
-        self.banner.setWordWrap(True)
-        self.banner.hide()
-        root.addWidget(self.banner)
+        self._add_banner(root)
+
+        self.notes_card = NotesCard(self.runtime.session_context, self.runtime)
+        self.notes_card.action.clicked.connect(self._finish_notes_card_from_button)
+        self.notes_card.hide()
+        root.addWidget(self.notes_card, 1)
         self.heard_title = QLabel("HEARD")
         self.heard_title.setObjectName("muted")
         root.addWidget(self.heard_title)
@@ -438,12 +474,12 @@ class OverlayWindow(QMainWindow):
         header.addLayout(subtitle_row)
         root.addWidget(self.header)
 
-        self.banner = QLabel()
-        self.banner.setTextFormat(Qt.TextFormat.PlainText)
-        self.banner.setObjectName("banner")
-        self.banner.setWordWrap(True)
-        self.banner.hide()
-        root.addWidget(self.banner)
+        self._add_banner(root)
+
+        self.notes_card = NotesCard(self.runtime.session_context, self.runtime)
+        self.notes_card.action.clicked.connect(self._finish_notes_card_from_button)
+        self.notes_card.hide()
+        root.addWidget(self.notes_card, 1)
 
         self.splitter = QSplitter(Qt.Orientation.Vertical)
         self.splitter.setChildrenCollapsible(False)
@@ -572,6 +608,11 @@ class OverlayWindow(QMainWindow):
         self.copy_button.clicked.connect(self._copy_answer)
         root.addWidget(self.footer)
 
+        self.notes_summary = QPushButton("No session notes · Add")
+        self.notes_summary.clicked.connect(self._show_notes)
+        root.insertWidget(root.count() - 1, self.notes_summary)
+        self.notes_summary.hide()
+
         grip_layout = QHBoxLayout()
         grip_layout.setContentsMargins(0, 0, 0, 0)
         grip_layout.addStretch(1)
@@ -693,6 +734,8 @@ class OverlayWindow(QMainWindow):
         self.bridge.error_event.connect(self._on_error)
 
     def request_start(self) -> None:
+        if not self.finish_notes_card():
+            return
         self._run_future(
             self.runtime.start_listening(),
             no_result="Listening could not be started.",
@@ -772,6 +815,65 @@ class OverlayWindow(QMainWindow):
 
     def _show_notes(self) -> None:
         ContextDialog(self.runtime.session_context, self.runtime, self).exec()
+        self.refresh_notes_summary()
+
+    def show_notes_card(self) -> None:
+        if self.demo_mode:
+            return
+        self._notes_card_visible = True
+        self.notes_card.editor.refresh()
+        self.notes_card.refresh_action()
+        self.notes_card.show()
+        self.splitter.hide()
+        self.input_panel.hide()
+        self.footer.hide()
+        self.notes_summary.hide()
+        self.ask_hint.hide()
+        self._update_focus_policy()
+
+    def _finish_notes_card_from_button(self) -> None:
+        self.finish_notes_card()
+
+    def finish_notes_card(self) -> bool:
+        if not self._notes_card_visible:
+            return True
+        if not self.notes_card.editor.commit_pending():
+            return False
+        self._notes_card_visible = False
+        self.notes_card.hide()
+        self.splitter.show()
+        self.footer.show()
+        self.ask_hint.show()
+        self._update_focus_policy()
+        self.refresh_notes_summary()
+        self._render()
+        return True
+
+    def refresh_notes_summary(self) -> None:
+        count = len(self.runtime.session_context.documents())
+        if count == 0:
+            text = "No session notes · Add"
+        elif count == 1:
+            text = "Session notes: 1 · Edit"
+        else:
+            text = f"Session notes: {count} · Edit"
+        self.notes_summary.setText(text)
+        state = self.view_model.state.session_state
+        visible = (
+            not self._notes_card_visible
+            and state in {"idle", "error"}
+        )
+        self.notes_summary.setVisible(visible)
+
+    def _update_focus_policy(self) -> None:
+        accepts_focus = self._notes_card_visible or self.input_panel.isVisible()
+        was_visible = self.isVisible()
+        self.setWindowFlag(
+            Qt.WindowType.WindowDoesNotAcceptFocus,
+            not accepts_focus,
+        )
+        if was_visible:
+            self.show()
 
     def _show_settings(self) -> None:
         SettingsDialog(
@@ -782,6 +884,7 @@ class OverlayWindow(QMainWindow):
             self._settings_saved,
             self,
         ).exec()
+        self.refresh_notes_summary()
 
     def _settings_saved(self, config) -> None:
         previous = self.config
@@ -816,6 +919,9 @@ class OverlayWindow(QMainWindow):
         if central is None:
             return
         for button in central.findChildren(QPushButton):
+            if hasattr(self, "notes_card") and button is self.notes_card.action:
+                button.setFixedHeight(52)
+                continue
             button.setFixedHeight(action_height)
 
     def _run_future(self, future, *, no_result: str | None = None) -> None:
@@ -868,6 +974,10 @@ class OverlayWindow(QMainWindow):
     def _on_session_cleared(self) -> None:
         self.view_model.apply(SessionCleared())
         self.selection_state.clear()
+        if hasattr(self, "notes_card"):
+            self.notes_card.editor.discard_pending()
+            self.notes_card.editor.refresh()
+            self.notes_card.refresh_action()
         if self.input_panel.isVisible():
             self.close_input()
         else:
@@ -878,6 +988,7 @@ class OverlayWindow(QMainWindow):
         self._last_bridge_delta = None
         self._rendered_turns = None
         self._render()
+        self.refresh_notes_summary()
 
     def _on_answer_started(self, event) -> None:
         self.view_model.apply(event)
@@ -995,6 +1106,8 @@ class OverlayWindow(QMainWindow):
         text: str | None = None,
         source_turn_ids: tuple[int, ...] = (),
     ) -> None:
+        if not self.finish_notes_card():
+            return
         if text is None:
             self.input_language.setCurrentText(self.config.stt.language)
             selection = self.selection_state.get()
@@ -1015,16 +1128,14 @@ class OverlayWindow(QMainWindow):
         if not source_turn_ids:
             self.input_language.setCurrentText(self.config.stt.language)
         self.input_panel.show()
-        self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
-        self.show()
+        self._update_focus_policy()
         self.input_text.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def close_input(self) -> None:
         self.input_text.clearFocus()
         self.input_panel.hide()
         self.input_text.clear()
-        self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
-        self.show()
+        self._update_focus_policy()
         self._input_source_turn_ids = ()
         self._rendered_turns = None
         self._render()
@@ -1119,7 +1230,8 @@ class OverlayWindow(QMainWindow):
         )
         self.banner.setText(banner)
         self.banner.setToolTip(state.banner_tooltip)
-        self.banner.setVisible(bool(banner))
+        visible = bool(banner) and banner != self._dismissed_banner_text
+        self.banner_container.setVisible(visible)
         rows = self.view_model.turn_list.rows
         turns_key = tuple(
             (
@@ -1168,7 +1280,7 @@ class OverlayWindow(QMainWindow):
             if not state.error:
                 self.banner.setText("Demo preview — no audio or STT session is active.")
                 self.banner.setToolTip("")
-                self.banner.show()
+        self.refresh_notes_summary()
         self.state_changed.emit(state.session_state)
         self.update()
 

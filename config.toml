@@ -29,7 +29,6 @@ model = "claude-haiku-5-5"
 max_tokens = 300
 context_turns = 6
 mode = "meeting_copilot"
-user_language = "en"
 
 [ui]
 opacity = 0.9

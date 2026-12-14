@@ -71,7 +71,6 @@ def build_request(
     documents: tuple[ContextDocument, ...],
     history: tuple[ContextTurn, ...],
     question: QuestionDetected,
-    user_language: str = "en",
     style: Literal["same", "shorter", "longer"] = "same",
 ) -> LLMRequest:
     prefix = prompt.text
@@ -96,14 +95,7 @@ def build_request(
 
     if prompt.mode == "language_helper":
         call_language = _LANGUAGE_NAMES.get(question.lang, question.lang)
-        target_language = _LANGUAGE_NAMES.get(user_language, user_language)
-        if user_language == question.lang:
-            pieces.append(f"Suggest the reply in {call_language}.")
-        else:
-            pieces.append(
-                f"Translate the question into {target_language}. "
-                f"Suggest the reply in {call_language}."
-            )
+        pieces.append(f"Suggest the reply in {call_language}.")
     else:
         call_language = _LANGUAGE_NAMES.get(question.lang, question.lang)
         pieces.append(f"Answer in {call_language}.")

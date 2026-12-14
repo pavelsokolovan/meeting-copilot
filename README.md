@@ -222,8 +222,8 @@ optional additional context. Missing or unrelated notes must not prevent an
 answer. All answering modes follow this policy, without inventing personal or
 company-specific facts, prices, terms, or commitments. Use `--mode sales` for
 sales-oriented replies; `notes` remains a conversation summarizer rather than
-a question-answering mode. `llm.user_language` is used by
-`language_helper`.
+a question-answering mode. `language_helper` suggests replies in the detected
+call language.
 
 Ask a question without a microphone or STT model:
 
@@ -369,6 +369,14 @@ M7b changes the overlay to a compact, mouse-first layout:
 The answer panel starts at 280 px, grows proportionally when the window is
 resized, and saves its splitter height in
 `%LOCALAPPDATA%\MeetingCopilot\ui-settings.json` under `layout.answer_height`.
+
+## Session notes (M7c)
+
+The first launch shows a notes card before listening starts. Notes can be typed,
+pasted or loaded from `.txt` / `.md` files, and stay in memory for the session.
+Added notes remain available through the start-screen summary, the
+**Session notes…** menu and the tray. Pending text is committed before Done or
+Start. Clear session and Quit remove notes; Stop and restart do not.
 
 ### Manual M7 acceptance steps (Windows)
 

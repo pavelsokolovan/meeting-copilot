@@ -78,7 +78,6 @@ class LlmSettings(BaseModel):
         "interview_practice",
         "notes",
     ] = "meeting_copilot"
-    user_language: Literal["pl", "en", "ru", "uk"] = "en"
 
 
 class PrivacySettings(BaseModel):
@@ -258,6 +257,9 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         raise ConfigError(f"Could not read configuration file {config_path}: {exc}") from exc
 
     try:
+        llm = data.get("llm")
+        if isinstance(llm, dict):
+            llm.pop("user_language", None)
         return AppConfig.model_validate(data)
     except ValidationError as exc:
         details = "; ".join(

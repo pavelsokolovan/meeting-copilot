@@ -330,7 +330,7 @@ async def test_regenerate_uses_current_prompt_and_document_snapshot():
 
 
 @pytest.mark.asyncio
-async def test_user_language_setting_is_applied_live():
+async def test_language_helper_suggests_reply_without_translation():
     script = stream_items(TextDelta("answer"), Completion("end_turn"))
     bus, context, client, service, events = make_service([script])
     service.set_prompt(ModePrompt("language_helper", "Help with the language."))
@@ -340,14 +340,14 @@ async def test_user_language_setting_is_applied_live():
             max_tokens=300,
             context_turns=4,
             mode="language_helper",
-            user_language="uk",
         )
     )
 
     question(bus, context)
     await service.drain()
 
-    assert "Translate the question into Ukrainian." in client.requests[0].user_text
+    assert "Suggest the reply in English." in client.requests[0].user_text
+    assert "Translate the question" not in client.requests[0].user_text
     await service.close()
 
 
