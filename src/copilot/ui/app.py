@@ -107,6 +107,7 @@ def run_overlay(foundation) -> int:
         session = getattr(runtime, "_session", None)
         if session is not None and session.service is not None:
             session.service._auto_answer = config.detect.auto_answer
+            session.service.set_settings(config.llm)
         active = window_ref["window"].view_model.state.session_state in {
             "listening",
             "paused",

@@ -330,6 +330,28 @@ async def test_regenerate_uses_current_prompt_and_document_snapshot():
 
 
 @pytest.mark.asyncio
+async def test_user_language_setting_is_applied_live():
+    script = stream_items(TextDelta("answer"), Completion("end_turn"))
+    bus, context, client, service, events = make_service([script])
+    service.set_prompt(ModePrompt("language_helper", "Help with the language."))
+    service.set_settings(
+        LlmSettings(
+            model="claude-haiku-5-5",
+            max_tokens=300,
+            context_turns=4,
+            mode="language_helper",
+            user_language="uk",
+        )
+    )
+
+    question(bus, context)
+    await service.drain()
+
+    assert "Translate the question into Ukrainian." in client.requests[0].user_text
+    await service.close()
+
+
+@pytest.mark.asyncio
 async def test_regenerate_and_cancel_target_a_selected_recent_question():
     old_stream = stream_items(TextDelta("old"), Completion("end_turn"))
     current_stream = stream_items(TextDelta("current"), Completion("end_turn"))

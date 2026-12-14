@@ -151,6 +151,9 @@ class AnswerService:
     def set_prompt(self, prompt: ModePrompt) -> None:
         self.prompts = prompt
 
+    def set_settings(self, settings: LlmSettings) -> None:
+        self.settings = settings
+
     def set_documents(self, documents: tuple[ContextDocument, ...]) -> None:
         self._documents = tuple(documents)
 
