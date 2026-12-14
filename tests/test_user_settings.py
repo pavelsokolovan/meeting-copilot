@@ -29,7 +29,7 @@ def test_settings_store_persists_only_geometry_and_whitelisted_overrides(
     assert config.ui.font_size == 18
     assert config.stt.local.model == "base"
     payload = json.loads(path.read_text(encoding="utf-8"))
-    assert set(payload) == {"schema_version", "window", "overrides"}
+    assert set(payload) == {"schema_version", "window", "layout", "overrides"}
     assert "key" not in path.read_text(encoding="utf-8").lower()
 
 
@@ -58,6 +58,20 @@ def test_store_rejects_non_setting_data(overrides, tmp_path):
 
     with pytest.raises(ValueError):
         store.save_overrides(overrides)
+
+
+def test_answer_height_is_saved_and_invalid_value_is_rejected(tmp_path):
+    path = tmp_path / "settings.json"
+    store = UserSettingsStore(path)
+    store.save_layout({"answer_height": 240})
+
+    loaded = UserSettingsStore(path)
+    loaded.load()
+    assert loaded.layout["answer_height"] == 240
+
+    for invalid in (119, 401, "200", 200.5):
+        with pytest.raises(ValueError):
+            store.save_layout({"answer_height": invalid})
 
 
 def test_invalid_config_override_is_reported_and_ignored(tmp_path):

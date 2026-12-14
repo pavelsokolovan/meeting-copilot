@@ -31,6 +31,37 @@ def test_repository_has_nonempty_prompt_for_every_mode(mode):
     assert len(prompt.text) > 100
 
 
+@pytest.mark.parametrize(
+    "mode", ["meeting_copilot", "sales", "language_helper", "interview_practice"]
+)
+@pytest.mark.parametrize(
+    "documents",
+    [
+        (),
+        (ContextDocument("Unrelated notes", "The team meets on Mondays."),),
+    ],
+)
+def test_answer_requests_allow_general_knowledge_without_relevant_notes(mode, documents):
+    root = Path(__file__).resolve().parents[2]
+    request = build_request(
+        prompt=load_prompt(root / "config.toml", mode),
+        model="claude-haiku-5-5",
+        max_tokens=300,
+        documents=documents,
+        history=(),
+        question=QuestionDetected(
+            "How does compound interest work?", "manual", 1, 1, lang="en"
+        ),
+    )
+
+    assert "general knowledge and reasoning" in request.system_prefix
+    assert "optional additional context, not the only source of answers" in request.system_prefix
+    assert "not refuse solely because the answer is missing from notes" in request.system_prefix
+    assert "Do not invent" in request.system_prefix or "Never invent" in request.system_prefix
+    assert "How does compound interest work?" in request.user_text
+    assert "Answer in English." in request.user_text or "Suggest the reply in English." in request.user_text
+
+
 def test_missing_and_empty_prompts_are_actionable(tmp_path):
     prompts = tmp_path / "prompts"
     prompts.mkdir()

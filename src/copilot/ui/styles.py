@@ -1,23 +1,96 @@
-"""Shared dark translucent overlay styling."""
+"""Shared dark overlay styling and color tokens."""
 
-APP_STYLE = """
-QWidget { color: #e8edf2; font-family: Segoe UI; }
-QDialog, QMainWindow { background: #171b22; }
-QFrame#card { background: rgba(31, 37, 47, 238); border: 1px solid #3b4655; border-radius: 8px; }
-QFrame#heardPanel { background: #202630; border: 1px solid #465262; border-radius: 4px; }
-QLabel#liveTranscript { color: #a4afbd; border-top: 1px solid #465262; padding: 6px 8px; }
-QLabel#muted { color: #a4afbd; }
-QLabel#banner { color: #ffd37a; background: #3a3020; padding: 5px 8px; border-radius: 4px; }
-QLabel#question { color: #fff1bd; background: #34301f; padding: 7px; border-radius: 5px; }
-QTextBrowser, QTextEdit, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
-  background: #202630; border: 1px solid #465262; border-radius: 4px; padding: 4px;
-}
-QPushButton { background: #354354; border: 1px solid #53667c; border-radius: 4px; padding: 2px 6px; min-height: 0; }
-QPushButton:hover { background: #43566c; }
-QPushButton:disabled { color: #75808c; background: #262c34; }
-QPushButton#manualAction { border-radius: 6px; padding: 2px 5px; }
-QPushButton#ask { background: #df8d26; color: #171b22; font-weight: bold; }
-QProgressBar { background: #252c35; border: 0; border-radius: 3px; height: 7px; }
-QProgressBar::chunk { background: #62c79b; border-radius: 3px; }
-QSizeGrip { width: 14px; height: 14px; }
+WINDOW = "#181d25"
+SURFACE = "#222935"
+BUTTON = "#262d38"
+TEXT = "#e8edf2"
+MUTED = "#aeb9c7"
+PRIMARY = "#7cb7ff"
+PRIMARY_TEXT = "#0f1723"
+OK = "#5fd9a2"
+WARNING = "#edc45c"
+DANGER = "#ff9b9b"
+
+APP_STYLE = f"""
+QWidget {{ color: {TEXT}; font-family: Segoe UI; }}
+QDialog, QMainWindow {{ background: {WINDOW}; border-radius: 14px; }}
+QLabel#status {{ font-size: 16px; font-weight: 600; }}
+QLabel#statusDot {{ color: {MUTED}; }}
+QLabel#statusDot[dot_status="starting"], QLabel#statusDot[dot_status="paused"],
+QLabel#statusDot[dot_status="stopping"], QLabel#statusDot[dot_status="warning"] {{ color: {WARNING}; }}
+QLabel#statusDot[dot_status="listening"], QLabel#statusDot[dot_status="answering"] {{ color: {OK}; }}
+QLabel#statusDot[dot_status="error"] {{ color: {DANGER}; }}
+QFrame#heardPanel, QListWidget#transcriptList {{
+  background: {WINDOW}; border: 0;
+}}
+QListWidget#transcriptList {{ padding: 2px; }}
+QListWidget#transcriptList::item {{ border: 0; padding: 0; }}
+TurnRowWidget {{ background: transparent; border: 0; border-radius: 8px; }}
+TurnRowWidget:hover {{ background: {SURFACE}; }}
+TurnRowWidget[row_status="answering"] {{ background: {SURFACE}; border-left: 3px solid {PRIMARY}; }}
+TurnRowWidget[row_status="aborted"], TurnRowWidget[row_status="superseded"] {{
+  color: {MUTED};
+}}
+QLabel#turnTime {{ color: {MUTED}; font-size: 11px; }}
+QLabel#turnText {{ color: {TEXT}; }}
+TurnRowWidget[row_status="aborted"] QLabel#turnText,
+TurnRowWidget[row_status="superseded"] QLabel#turnText {{ color: {MUTED}; }}
+QLabel#turnStatus {{ color: {MUTED}; font-size: 11px; }}
+QLabel#turnStatus[answered="true"] {{
+  color: {OK}; font-size: 13px; font-weight: bold;
+}}
+QLabel#muted {{ color: {MUTED}; font-size: 12px; }}
+QLabel#banner {{ color: {WARNING}; background: {SURFACE}; padding: 7px 8px; border-radius: 8px; }}
+QLabel#liveTranscript {{ color: {MUTED}; font-style: italic; padding: 4px 8px; }}
+QFrame#answerCard {{
+  background: {SURFACE}; border: 1px solid {BUTTON}; border-radius: 8px;
+}}
+QLabel#answerQuestion {{ color: {PRIMARY}; font-size: 14px; }}
+QFrame#answerDivider {{ background: {BUTTON}; border: 0; max-height: 1px; }}
+QTextBrowser#answerBody, QTextBrowser {{
+  background: {SURFACE}; border: 0; border-radius: 8px; padding: 6px;
+}}
+QTextEdit, QPlainTextEdit, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+  background: {SURFACE}; border: 1px solid {BUTTON}; border-radius: 8px; padding: 6px;
+}}
+QPushButton {{
+  background: {BUTTON}; border: 0; border-radius: 8px;
+  padding: 6px 10px; min-height: 36px; font-size: 14px;
+}}
+QPushButton:hover {{ background: {SURFACE}; }}
+QPushButton:pressed {{ background: {WINDOW}; }}
+QPushButton:disabled {{ color: {MUTED}; background: {WINDOW}; }}
+QPushButton#primaryButton, QPushButton#askButton {{
+  background: {PRIMARY}; color: {PRIMARY_TEXT}; font-weight: bold;
+}}
+QPushButton#iconButton {{
+  background: transparent; color: {MUTED}; min-width: 28px;
+  min-height: 24px; padding: 0;
+}}
+QPushButton#dangerButton {{ color: {DANGER}; }}
+QPushButton#dangerMenuItem {{
+  color: {DANGER}; background: transparent; border: 0;
+  text-align: left; min-height: 36px;
+}}
+QPushButton#dangerMenuItem:hover {{ background: {BUTTON}; }}
+QPushButton#answerAction {{
+  background: transparent; color: {MUTED}; border: 0; min-height: 32px;
+}}
+QPushButton#answerAction:hover {{ background: {BUTTON}; }}
+QComboBox#languageSelector {{
+  background: {BUTTON}; min-height: 30px; padding: 2px 6px;
+  font-size: 14px; border-radius: 8px;
+}}
+QPushButton#askButton {{
+  min-width: 44px; min-height: 28px; padding: 2px 6px;
+}}
+QMenu {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {BUTTON}; }}
+QMenu::item {{ padding: 12px 32px 12px 16px; min-height: 28px; font-size: 14px; }}
+QMenu::right-arrow {{ subcontrol-position: right center; right: 4px; width: 8px; height: 12px; }}
+QMenu::item:selected {{ background: {BUTTON}; }}
+QMenu::separator {{ height: 1px; margin: 4px 8px; background: {BUTTON}; }}
+QSplitter::handle:vertical {{ height: 4px; background: {BUTTON}; }}
+QProgressBar {{ background: {SURFACE}; border: 0; border-radius: 4px; height: 7px; }}
+QProgressBar::chunk {{ background: {OK}; border-radius: 4px; }}
+QSizeGrip {{ width: 14px; height: 14px; }}
 """

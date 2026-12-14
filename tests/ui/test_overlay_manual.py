@@ -1,12 +1,12 @@
 import os
+from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QToolTip
 
 from copilot.config import load_config
 from copilot.event_bus import EventBus
@@ -15,7 +15,7 @@ from copilot.events import (
     AnswerDone,
     AnswerStarted,
     QuestionDetected,
-    SessionCleared,
+    StatusChanged,
     TranscriptPartial,
     TurnCommitted,
 )
@@ -40,11 +40,25 @@ class FakeAggregator:
         self.calls.append(("text", text, tuple(source_turn_ids), lang))
         return True
 
+    def ask_selection(self, text, source_turn_ids, lang):
+        self.calls.append(("text", text, tuple(source_turn_ids), lang))
+        return True
+
+    def cancel(self):
+        self.calls.append(("cancel",))
+
+    def regenerate(self, length, question_id):
+        self.calls.append(("regenerate", length, question_id))
+
 
 class FakeRuntime:
     def __init__(self, bus):
         self.event_bus = bus
         self.clear_calls = 0
+        self.aggregator = FakeAggregator()
+        self.manual_aggregator = lambda: self.aggregator
+        self.answer_service = lambda: None
+        self.config = None
 
     def clear_session(self):
         from concurrent.futures import Future
@@ -54,30 +68,54 @@ class FakeRuntime:
         future.set_result(None)
         return future
 
-    def manual_aggregator(self):
-        return self.aggregator
-
-    def answer_service(self):
-        return None
-
     def active_backend(self):
-        return None
+        return "deepgram"
+
+    def start_listening(self):
+        from concurrent.futures import Future
+
+        future = Future()
+        future.set_result(True)
+        return future
+
+    def stop_listening(self):
+        from concurrent.futures import Future
+
+        future = Future()
+        future.set_result(True)
+        return future
+
+    def pause(self):
+        from concurrent.futures import Future
+
+        future = Future()
+        future.set_result(True)
+        return future
+
+    def resume(self):
+        from concurrent.futures import Future
+
+        future = Future()
+        future.set_result(True)
+        return future
 
 
 class FakeStore:
     window = None
+    layout = {"answer_height": 200}
+
+    def save_layout(self, layout):
+        self.layout = dict(layout)
 
 
-def test_overlay_shows_transcript_actions_and_preserves_selection_for_input(
-    tmp_path,
-    monkeypatch,
-):
+@pytest.fixture
+def window(tmp_path):
     app = QApplication.instance() or QApplication([])
     bus = EventBus()
     runtime = FakeRuntime(bus)
-    runtime.aggregator = FakeAggregator()
+    runtime.config = load_config()
     bridge = QtEventBridge(bus, runtime)
-    config = load_config()
+    config = runtime.config
     selection = SelectionState()
     manual = ManualAskController(
         bus,
@@ -85,7 +123,7 @@ def test_overlay_shows_transcript_actions_and_preserves_selection_for_input(
         runtime.answer_service,
         language=lambda: "uk",
     )
-    window = OverlayWindow(
+    widget = OverlayWindow(
         config,
         runtime,
         bridge,
@@ -97,171 +135,231 @@ def test_overlay_shows_transcript_actions_and_preserves_selection_for_input(
         manual,
         selection,
     )
+    return app, bus, runtime, widget
+
+
+def test_overlay_transcript_rows_and_manual_actions(window):
+    _, bus, runtime, widget = window
+    bus.publish(StatusChanged("llm", "ready", ""))
     bus.publish(TranscriptPartial("live words", "uk", 0.5))
-    assert window.partial_label.parentWidget() is window.heard_panel
-    assert "LIVE · UNFINISHED" in window.partial_label.text()
-    assert "live words" in window.partial_label.text()
-    bus.publish(TranscriptPartial("updated live words", "uk", 1.0))
-    assert "updated live words" in window.partial_label.text()
-    bus.publish(TranscriptPartial("", "uk", 1.1))
-    assert window.partial_label.isHidden()
-    bus.publish(TurnCommitted(7, "selected phrase in this line", "uk", 1, 2, "dropped"))
+    assert "live words" in widget.partial_label.text()
+    bus.publish(TurnCommitted(7, "selected phrase in this line", "uk", 1, 2, "question"))
+    pair = widget.heard._widgets[7]
+    row = pair[1]
+    assert row.text_label.text() == "selected phrase in this line"
+    assert row.ask_button.isHidden()
+    row.hovered = True
+    row._update_action_visibility()
+    assert not row.ask_button.isHidden()
 
-    assert "selected phrase in this line" in window.heard.toPlainText()
-    assert "not answered" in window.heard.toPlainText()
-
-    window._on_transcript_link(type("Url", (), {"toString": lambda self: "ask:7"})())
-    assert runtime.aggregator.calls == [("turns", (7,), "uk")]
-    window.last_two_button.click()
-    assert runtime.aggregator.calls[-1] == ("last", 2, "uk")
-
-    cursor = window.heard.document().find("selected phrase")
-    window.heard.setTextCursor(cursor)
-    window._selection_released()
-    assert selection.get().text == "selected phrase"
-    assert selection.get().source_turn_ids == (7,)
-
-    window.open_input()
-    assert window.input_text.toPlainText() == "selected phrase"
-    assert window.input_panel.isVisible()
-    window.close_input()
-    window._ask_selection()
-    assert runtime.aggregator.calls[-1] == (
-        "text",
-        "selected phrase",
-        (7,),
-        "uk",
-    )
-
-    window.open_input("phrase to edit", (7,))
-    assert "selected phrase in this line" in window.heard.toPlainText()
-    window.close_input()
-    assert "selected phrase in this line" in window.heard.toPlainText()
-    assert window.input_text.toPlainText() == ""
-    assert window.ask_last_button.height() == window.language.height()
-    assert len({
-        button.y()
-        for button in (
-            window.ask_last_button,
-            window.last_two_button,
-            window.last_three_button,
-            window.type_button,
-            window.help_button,
-        )
-    }) == 1
-    assert all(
-        button.height() == window.language.height()
-        for button in window.centralWidget().findChildren(type(window.ask_last_button))
-    )
-
-    window._on_transcript_link(
-        type("Url", (), {"toString": lambda self: "edit:7"})()
-    )
-    assert window.input_text.toPlainText() == "selected phrase in this line"
-    window.close_input()
-    assert "selected phrase in this line" in window.heard.toPlainText()
-    assert "edit:7" in window.heard.toHtml()
-    window._on_transcript_link(
-        type("Url", (), {"toString": lambda self: "edit:7"})()
-    )
-    window.input_text.setPlainText("edited question")
-    window._send_input()
-    assert runtime.aggregator.calls[-1] == (
-        "text",
-        "edited question",
-        (7,),
-        "uk",
-    )
-    assert "selected phrase in this line" in window.heard.toPlainText()
-
-    window._apply_font_size(20)
-    app.processEvents()
-    assert window.heard.font().pointSize() == 20
-    assert window.heard.document().defaultFont().pointSize() == 20
-    assert window.answer.font().pointSize() == 20
-    assert window.answer.document().defaultFont().pointSize() == 20
-    assert all(
-        button.height() == window.language.height()
-        for button in window.centralWidget().findChildren(type(window.ask_last_button))
-    )
-
-    bus.publish(TurnCommitted(8, "another line in this transcript", "uk", 2, 3, "dropped"))
-    first = window.heard.document().find("selected phrase")
-    last = window.heard.document().find("another line in this transcript")
-    cursor = QTextCursor(window.heard.document())
-    cursor.setPosition(first.selectionStart())
-    cursor.setPosition(last.selectionEnd(), QTextCursor.MoveMode.KeepAnchor)
-    window.heard.setTextCursor(cursor)
-    window._selection_released()
-    assert selection.get().text == (
-        "selected phrase in this line\nanother line in this transcript"
-    )
-    assert selection.get().source_turn_ids == (7, 8)
-
-    for question_id in range(1, 4):
-        bus.publish(
-            QuestionDetected(
-                f"Question {question_id}?",
-                "punctuation",
-                question_id=question_id,
-                turn_id=question_id + 6,
-                lang="uk",
-            )
-        )
-        bus.publish(AnswerStarted(str(question_id)))
-        bus.publish(AnswerDelta(str(question_id), f"Saved answer {question_id}"))
-        bus.publish(AnswerDone(str(question_id), {}))
-
-    assert window.view_model.state.question_card.question_id == "3"
-    assert window.view_model.state.question == "Question 3?"
-    assert window.view_model.state.answer == "Saved answer 3"
-    assert not hasattr(window, "questions_container")
-    assert not hasattr(window, "previous_button")
-    window._on_transcript_link(
-        type("Url", (), {"toString": lambda self: "ask:7"})()
-    )
+    row.ask_button.click()
     assert runtime.aggregator.calls[-1] == ("turns", (7,), "uk")
+    row.hovered = False
+    row._update_action_visibility()
+    assert row.ask_button.isHidden()
+
+
+def test_selection_in_row_and_font(window):
+    app, bus, _, widget = window
+    bus.publish(TurnCommitted(7, "selected phrase", "uk", 1, 2, "dropped"))
+    row = widget.heard._widgets[7][1]
+    row.text_label.setSelection(0, len("selected"))
+    widget._selection_released("selected", (7,))
+    assert widget.selection_state.get().text == "selected"
+    assert widget.selection_state.get().source_turn_ids == (7,)
+
+    widget._apply_font_size(20)
+    app.processEvents()
+    assert row.text_label.font().pointSize() == 20
+    assert widget.answer.font().pointSize() == 20
+
+
+def test_ask_hint_describes_hover_action(window):
+    _, bus, _, widget = window
+    bus.publish(StatusChanged("llm", "ready", ""))
+    assert widget.ask_hint.text() == "Hover a line, then click Ask"
+    bus.publish(StatusChanged("session", "listening", ""))
+    assert widget.ask_hint.text() == "Hover a line, then click Ask"
+
+
+@pytest.mark.parametrize(
+    ("busy_state", "ready_state"),
+    [("starting", "listening"), ("stopping", "idle")],
+)
+def test_type_button_recovers_after_session_transition(window, busy_state, ready_state):
+    app, bus, runtime, widget = window
+    widget.show()
+    bus.publish(StatusChanged("session", busy_state, ""))
+    assert not widget.type_button.isEnabled()
+    bus.publish(StatusChanged("session", ready_state, ""))
+    assert widget.type_button.isEnabled()
+    bus.publish(TurnCommitted(7, "Question to edit", "uk", 1, 2, "question"))
+
+    widget.type_button.click()
+    app.processEvents()
+    assert widget.input_panel.isVisible()
+    assert widget.input_text.toPlainText() == "Question to edit"
+    widget.input_text.setPlainText("Edited question")
+    widget._send_input()
+    assert runtime.aggregator.calls[-1] == ("text", "Edited question", (7,), "uk")
+    assert widget.input_panel.isHidden()
+
+
+def test_transcript_controls_are_compact_and_answered_status_is_explained(window):
+    _, bus, _, widget = window
+    bus.publish(StatusChanged("llm", "ready", ""))
+    bus.publish(TurnCommitted(7, "Question?", "uk", 1, 2, "question"))
+    bus.publish(QuestionDetected("Question?", "punctuation", question_id=7, turn_id=7))
+    bus.publish(AnswerStarted("7"))
+    bus.publish(AnswerDone("7", {}))
+
+    row = widget.heard._widgets[7][1]
+    assert row.time_label.width() == 34
+    assert row.ask_button.isHidden()
+    assert row.ask_button.height() == 38
+    assert not hasattr(row, "edit_button")
+    assert row.status_label.text() == "✔"
+    assert row.status_label.toolTip() == "Answered"
+
+
+def test_transcript_resize_does_not_force_layout_recursion(window):
+    app, bus, _, widget = window
+    bus.publish(TurnCommitted(7, "Question?", "uk", 1, 2, "question"))
+    widget.heard.show()
+    app.processEvents()
+
+    widget.heard.doItemsLayout = Mock(
+        side_effect=AssertionError("resize recursion must not force doItemsLayout")
+    )
+    widget.heard.resize(widget.heard.width() + 20, widget.heard.height())
+    app.processEvents()
+
+    assert widget.heard._updating_item_size_hints is False
+
+
+def test_transcript_rows_have_only_small_spacing_beyond_wrapped_text(window):
+    app, bus, _, widget = window
+    widget.resize(440, 700)
+    widget.show()
+    app.processEvents()
     bus.publish(
-        QuestionDetected(
-            "Re-asked old question?",
-            "manual",
-            question_id=4,
-            turn_id=7,
-            lang="uk",
+        TurnCommitted(
+            7,
+            "A long transcript sentence wraps over multiple lines in the current window width.",
+            "uk",
+            1,
+            2,
+            "dropped",
         )
     )
-    bus.publish(AnswerStarted("4"))
-    bus.publish(AnswerDelta("4", "A fresh answer"))
-    bus.publish(AnswerDone("4", {}))
-    assert window.asked_question.text().startswith('"Re-asked old question?"')
-    assert window.view_model.state.answer == "A fresh answer"
-    bus.publish(TranscriptPartial("new partial text", "uk", 4.0))
-
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args: QMessageBox.StandardButton.No,
-    )
-    window.clear_button.click()
-    assert runtime.clear_calls == 0
-    assert window.view_model.state.answer == "A fresh answer"
-
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
-    window.clear_button.click()
-    assert runtime.clear_calls == 1
-    bus.publish(SessionCleared())
-    assert window.heard.toPlainText() == ""
-    assert window.view_model.state.answer == ""
-    assert window.view_model.state.partial == ""
-    assert window.partial_label.isHidden()
-    assert selection.get().text == ""
-
-    window._tick_timer.stop()
-    window._geometry_timer.stop()
-    bridge.close()
-    window.deleteLater()
     app.processEvents()
+    item, row = widget.heard._widgets[7]
+
+    assert item.sizeHint().height() <= row.text_label.height() + 12
+    assert widget.heard.spacing() == 4
+
+
+def test_answer_panel_grows_when_window_is_resized(window):
+    app, _, _, widget = window
+    widget.resize(440, 700)
+    widget.show()
+    app.processEvents()
+    initial_height = widget.splitter.sizes()[1]
+
+    widget.resize(440, 800)
+    app.processEvents()
+
+    assert widget.splitter.sizes()[1] > initial_height
+
+
+def test_answer_card_stop_answer_and_actions(window):
+    _, bus, runtime, widget = window
+    bus.publish(StatusChanged("llm", "ready", ""))
+    widget.show()
+    bus.publish(TurnCommitted(7, "Question?", "uk", 1, 2, "question"))
+    bus.publish(QuestionDetected("Question?", "punctuation", question_id=7, turn_id=7))
+    bus.publish(AnswerStarted("7"))
+    bus.publish(AnswerDelta("7", "Streaming answer"))
+    assert widget.stop_answer_button.isVisible()
+    assert not widget.answer_card.retry_button.isVisible()
+    assert not widget.shorter_button.isEnabled()
+    widget.manual_controller.cancel = lambda: runtime.aggregator.calls.append(("cancel",))
+    widget.manual_controller.cancel()
+    assert runtime.aggregator.calls[-1] == ("cancel",)
+
+    bus.publish(AnswerDone("7", {"first_token_s": 0.2, "total_s": 0.8}))
+    assert not widget.stop_answer_button.isVisible()
+    assert widget.answer_card.retry_button.isVisible()
+    assert widget.answer_card.toolTip() == "First token 0.20s · total 0.80s"
+
+
+@pytest.mark.parametrize(
+    ("session_state", "title", "pause_label"),
+    [
+        ("idle", "Ready", "Pause"),
+        ("starting", "Starting…", "Pause"),
+        ("listening", "Listening", "Pause"),
+        ("paused", "Paused", "Resume"),
+        ("stopping", "Stopping…", "Pause"),
+        ("error", "Error", "Pause"),
+    ],
+)
+def test_visual_states(window, session_state, title, pause_label):
+    _, bus, _, widget = window
+    bus.publish(StatusChanged("session", session_state, ""))
+    assert widget.status.text() == title
+    assert widget.pause_button.accessibleName() == pause_label
+    assert widget.pause_button.paused == (session_state == "paused")
+
+
+def test_menu_items_exist_and_answer_height_is_saved(window):
+    _, _, _, widget = window
+    menu = widget.menu_button
+    assert menu.toolTip() == "Main menu"
+    assert widget.stop_answer_button.accessibleName() != "Stop"
+    menu_widget = widget._create_main_menu()
+    actions = menu_widget.actions()
+    mode_action = next(action for action in actions if action.text().startswith("Mode\t"))
+    labels = [action.text() for action in actions]
+    assert mode_action.menu() is not None
+    assert not mode_action.text().endswith("›")
+    assert any(label.startswith("Speech engine\t") for label in labels)
+    assert "Clear session…" in labels
+
+    old_layout = widget.store.layout
+    widget.store.layout = old_layout
+    widget.splitter.setSizes([500, 240])
+    widget._answer_height_changed()
+    assert widget.store.layout["answer_height"] >= 120
+
+
+def test_keyboard_shortcut_menu_action_uses_live_menu_button_as_tooltip_owner(
+    window,
+    monkeypatch,
+):
+    _, _, _, widget = window
+    calls = []
+    monkeypatch.setattr(QToolTip, "showText", lambda *args: calls.append(args))
+
+    widget._show_hotkey_help()
+
+    assert calls
+    assert calls[0][2] is widget.menu_button
+
+
+def test_compact_footer_wraps_below_420_and_selected_question_stays_prominent(window):
+    _, bus, _, widget = window
+    widget.resize(360, 700)
+    widget.footer.set_compact(True)
+    assert not widget.footer.compact_row_widget.isHidden()
+    assert widget.footer.row.indexOf(widget.ask_last_button) >= 0
+    assert widget.footer.compact_row.indexOf(widget.type_button) >= 0
+
+    widget.show()
+    bus.publish(StatusChanged("llm", "ready", ""))
+    bus.publish(TurnCommitted(7, "Question?", "uk", 1, 2, "question"))
+    bus.publish(QuestionDetected("Question?", "punctuation", question_id=7, turn_id=7))
+    bus.publish(AnswerStarted("7"))
+    bus.publish(AnswerDelta("7", "Answer"))
+    row = widget.heard._widgets[7][1]
+    assert not row.ask_button.isVisible()

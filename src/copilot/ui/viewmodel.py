@@ -53,6 +53,8 @@ class TurnRow:
     question_id: str | None = None
     answer: str = ""
     reason: str = ""
+    t_start: float = 0.0
+    t_end: float = 0.0
 
 
 class TurnListModel:
@@ -90,12 +92,16 @@ class TurnListModel:
                     event.lang,
                     event.outcome,
                     status,
+                    t_start=event.t_start,
+                    t_end=event.t_end,
                 )
                 self.rows.append(row)
             else:
                 row.text = event.text
                 row.lang = event.lang
                 row.outcome = event.outcome
+                row.t_start = event.t_start
+                row.t_end = event.t_end
                 if row.status not in {"answering", "answered"}:
                     row.status = status
             self.rows.sort(key=lambda item: item.turn_id)
@@ -111,6 +117,8 @@ class TurnListModel:
                     event.lang,
                     "manual" if event.reason == "manual" else "question",
                     "manual" if event.reason == "manual" else "question",
+                    t_start=event.t_start,
+                    t_end=event.t_end,
                 )
                 self.rows.append(row)
                 self.rows.sort(key=lambda item: item.turn_id)

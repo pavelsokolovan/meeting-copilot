@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import html
 import logging
+from datetime import datetime
 from time import perf_counter
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QTextCursor
+from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -19,17 +19,21 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSizeGrip,
+    QSplitter,
     QTextBrowser,
     QToolTip,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from .context_dialog import ContextDialog
+from .answer_card import AnswerCard
+from .footer import OverlayFooter
 from .settings_dialog import SettingsDialog
-from .styles import APP_STYLE
+from .styles import APP_STYLE, OK
+from .transcript import TranscriptList
 from .viewmodel import OverlayViewModel
 from ..events import ErrorEvent, SessionCleared
 
@@ -87,10 +91,8 @@ class OverlayWindow(QMainWindow):
         )
         self._last_bridge_delta: float | None = None
         self._first_delta_pending = False
-        self._rendered_heard: tuple[tuple[str, ...], str] | None = None
-        self._rendered_answer: str | None = None
         self._rendered_turns: tuple[tuple, ...] | None = None
-        self._context_turn_id: int | None = None
+        self._session_clock_start: datetime | None = None
         self.demo_mode = False
         self.setWindowTitle("Meeting Copilot")
         self.setWindowFlags(
@@ -99,9 +101,9 @@ class OverlayWindow(QMainWindow):
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setMinimumSize(340, 470)
+        self.setMinimumSize(360, 520)
         self.setStyleSheet(APP_STYLE)
-        self._build_ui()
+        self._build_ui_redesign()
         self._restore_geometry()
         self._connect_bridge()
         self._geometry_timer = QTimer(self)
@@ -213,9 +215,6 @@ class OverlayWindow(QMainWindow):
         self.heard.setOpenExternalLinks(False)
         self.heard.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.heard.setMinimumHeight(75)
-        self.heard.setStyleSheet(
-            "QTextBrowser { background: transparent; border: 0; padding: 7px; }"
-        )
         self.heard.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.heard.anchorClicked.connect(self._on_transcript_link)
         self.heard.selection_released.connect(self._selection_released)
@@ -226,6 +225,7 @@ class OverlayWindow(QMainWindow):
         self.partial_label = QLabel()
         self.partial_label.setObjectName("liveTranscript")
         self.partial_label.setWordWrap(True)
+        self.partial_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.partial_label.hide()
         heard_layout.addWidget(self.partial_label)
         root.addWidget(self.heard_panel, 3)
@@ -303,7 +303,7 @@ class OverlayWindow(QMainWindow):
             else "Ask the last three lines."
         )
         self.type_button = QPushButton("Type…")
-        self.type_button.clicked.connect(self.open_input)
+        self.type_button.clicked.connect(lambda: self.open_input())
         self.type_button.setToolTip(self._hotkey_tooltip(
             "Type or paste a question.", self.config.hotkeys.open_input
         ))
@@ -377,6 +377,289 @@ class OverlayWindow(QMainWindow):
         grip_layout.addWidget(QSizeGrip(central))
         root.addLayout(grip_layout)
         self.setCentralWidget(central)
+
+    def _build_ui_redesign(self) -> None:
+        central = QWidget()
+        root = QVBoxLayout(central)
+        root.setContentsMargins(10, 8, 10, 2)
+        root.setSpacing(6)
+
+        self.header = DraggableHeader(self)
+        header = QVBoxLayout(self.header)
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(4)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        self.dot = QLabel("●")
+        self.dot.setObjectName("statusDot")
+        self.dot.setFixedWidth(18)
+        self.status = QLabel("Ready")
+        self.status.setObjectName("status")
+        self.level = QProgressLevel()
+        top.addWidget(self.dot)
+        top.addWidget(self.status)
+        top.addWidget(self.level)
+        top.addStretch(1)
+        self.language = QComboBox()
+        self.language.setAccessibleName("Transcript language")
+        self.language.setObjectName("languageSelector")
+        self.language.setMaximumWidth(56)
+        for language in _LANGUAGES:
+            self.language.addItem(language.upper(), language)
+        self.language.setCurrentIndex(self.language.findData(self.config.stt.language))
+        self.language.currentIndexChanged.connect(
+            lambda index: self._change_language(self.language.itemData(index))
+        )
+        top.addWidget(self.language)
+        self.menu_button = QPushButton("☰")
+        self.menu_button.setObjectName("iconButton")
+        self.menu_button.setAccessibleName("Main menu")
+        self.menu_button.setToolTip("Main menu")
+        self.menu_button.setFixedSize(48, 48)
+        self.menu_button.clicked.connect(self._show_main_menu)
+        top.addWidget(self.menu_button)
+        self.hide_button = QPushButton("×")
+        self.hide_button.setObjectName("iconButton")
+        self.hide_button.setAccessibleName("Hide overlay")
+        self.hide_button.setToolTip("Hide overlay")
+        self.hide_button.setFixedSize(40, 48)
+        self.hide_button.clicked.connect(self.hide)
+        top.addWidget(self.hide_button)
+        header.addLayout(top)
+        subtitle_row = QHBoxLayout()
+        subtitle_row.setContentsMargins(0, 0, 0, 0)
+        self.subtitle = QLabel("Meeting copilot · Deepgram")
+        self.subtitle.setObjectName("muted")
+        self.ask_hint = QLabel("Hover a line, then click Ask")
+        self.ask_hint.setObjectName("muted")
+        subtitle_row.addWidget(self.subtitle)
+        subtitle_row.addStretch(1)
+        subtitle_row.addWidget(self.ask_hint)
+        header.addLayout(subtitle_row)
+        root.addWidget(self.header)
+
+        self.banner = QLabel()
+        self.banner.setTextFormat(Qt.TextFormat.PlainText)
+        self.banner.setObjectName("banner")
+        self.banner.setWordWrap(True)
+        self.banner.hide()
+        root.addWidget(self.banner)
+
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter.setChildrenCollapsible(False)
+        heard_panel = QFrame()
+        heard_panel.setObjectName("heardPanel")
+        heard_panel.setMinimumHeight(160)
+        heard_layout = QVBoxLayout(heard_panel)
+        heard_layout.setContentsMargins(0, 0, 0, 0)
+        heard_layout.setSpacing(4)
+        self.heard_panel = heard_panel
+        self.heard = TranscriptList(heard_panel)
+        self.heard.selection_released.connect(self._selection_released)
+        self.heard.contextMenuRequested.connect(self._show_transcript_menu)
+        self.heard.hover_changed.connect(self.view_model.turn_list.set_hovered)
+        self.heard.verticalScrollBar().valueChanged.connect(self._on_transcript_scroll)
+        heard_layout.addWidget(self.heard, 1)
+        self.partial_label = QLabel()
+        self.partial_label.setObjectName("liveTranscript")
+        self.partial_label.setWordWrap(True)
+        self.partial_label.hide()
+        heard_layout.addWidget(self.partial_label)
+        self.new_turns_button = QPushButton("↓ 0 new")
+        self.new_turns_button.clicked.connect(self._scroll_to_latest)
+        self.new_turns_button.hide()
+        heard_layout.addWidget(self.new_turns_button)
+        self.ask_selection_button = QPushButton("Ask selection")
+        self.ask_selection_button.setObjectName("primaryButton")
+        self.ask_selection_button.setToolTip("Ask only the selected text.")
+        self.ask_selection_button.clicked.connect(self._ask_selection)
+        self.ask_selection_button.hide()
+        heard_layout.addWidget(self.ask_selection_button)
+        self.splitter.addWidget(heard_panel)
+
+        self.answer_card = AnswerCard()
+        self.answer_card.setMinimumHeight(120)
+        self.asked_question = self.answer_card.asked_question
+        self.answer = self.answer_card.answer
+        self.shorter_button = self.answer_card.shorter_button
+        self.longer_button = self.answer_card.longer_button
+        self.regenerate_button = self.answer_card.retry_button
+        self.cancel_button = self.answer_card.stop_answer_button
+        self.copy_button = self.answer_card.copy_button
+        self.stop_answer_button = self.answer_card.stop_answer_button
+        self.splitter.addWidget(self.answer_card)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 1)
+        saved_answer_height = getattr(self.store, "layout", {}).get("answer_height", 280)
+        self.splitter.setSizes([440, saved_answer_height])
+        self.splitter.splitterMoved.connect(self._answer_height_changed)
+        root.addWidget(self.splitter, 1)
+
+        self.input_panel = QFrame()
+        input_layout = QVBoxLayout(self.input_panel)
+        input_layout.setContentsMargins(0, 0, 0, 0)
+        self.input_text = QPlainTextEdit()
+        self.input_text.setPlaceholderText("Type or paste what they said…")
+        self.input_text.setMinimumHeight(60)
+        input_layout.addWidget(self.input_text)
+        input_buttons = QHBoxLayout()
+        self.input_language = QComboBox()
+        self.input_language.addItems(_LANGUAGES)
+        self.input_language.setCurrentText(self.config.stt.language)
+        send_button = QPushButton("Send")
+        paste_button = QPushButton("Paste")
+        clear_input_button = QPushButton("Clear")
+        cancel_input_button = QPushButton("Cancel")
+        send_button.clicked.connect(self._send_input)
+        paste_button.clicked.connect(self._paste_input)
+        clear_input_button.clicked.connect(self.input_text.clear)
+        cancel_input_button.clicked.connect(self.close_input)
+        input_buttons.addWidget(self.input_language)
+        input_buttons.addStretch(1)
+        input_buttons.addWidget(send_button)
+        input_buttons.addWidget(paste_button)
+        input_buttons.addWidget(clear_input_button)
+        input_buttons.addWidget(cancel_input_button)
+        input_layout.addLayout(input_buttons)
+        self.input_panel.hide()
+        root.addWidget(self.input_panel)
+
+        self.footer = OverlayFooter()
+        self.ask_last_button = self.footer.ask_last_button
+        self.last_two_button = self.footer.last_two_button
+        self.last_three_button = self.footer.last_three_button
+        self.type_button = self.footer.type_button
+        self.start_button = self.footer.start_button
+        self.pause_button = self.footer.pause_button
+        self.stop_listening_button = self.footer.stop_listening_button
+        self.ask_last_button.setToolTip(self._hotkey_tooltip(
+            "Ask the last line.", self.config.hotkeys.ask_last_one
+        ))
+        self.last_two_button.setToolTip(
+            self._hotkey_tooltip("Ask the last two lines.", self.config.hotkeys.ask_last)
+            if self.config.detect.manual_last_turns == 2
+            else "Ask the last two lines."
+        )
+        self.last_three_button.setToolTip(
+            self._hotkey_tooltip("Ask the last three lines.", self.config.hotkeys.ask_last)
+            if self.config.detect.manual_last_turns == 3
+            else "Ask the last three lines."
+        )
+        self.type_button.setToolTip(self._hotkey_tooltip(
+            "Type or paste a question.", self.config.hotkeys.open_input
+        ))
+        self.start_button.setToolTip(
+            "Start system-audio capture. Use only with required participant consent; "
+            "the overlay is visible in screen sharing."
+        )
+        self.stop_answer_button.setToolTip(self._hotkey_tooltip(
+            "Stop the current answer.", self.config.hotkeys.cancel
+        ))
+        self.regenerate_button.setToolTip(self._hotkey_tooltip(
+            "Retry the answer.", self.config.hotkeys.regenerate
+        ))
+        self.ask_last_button.clicked.connect(lambda: self.manual_controller.ask_last(1))
+        self.last_two_button.clicked.connect(lambda: self.manual_controller.ask_last(2))
+        self.last_three_button.clicked.connect(lambda: self.manual_controller.ask_last(3))
+        self.type_button.clicked.connect(lambda: self.open_input())
+        self.start_button.clicked.connect(self.request_start)
+        self.pause_button.clicked.connect(self._toggle_pause)
+        self.stop_listening_button.clicked.connect(self._toggle_listening)
+        self.shorter_button.clicked.connect(lambda: self.manual_controller.regenerate("shorter", self.view_model.state.selected_question_id))
+        self.longer_button.clicked.connect(lambda: self.manual_controller.regenerate("longer", self.view_model.state.selected_question_id))
+        self.regenerate_button.clicked.connect(lambda: self.manual_controller.regenerate("same", self.view_model.state.selected_question_id))
+        self.stop_answer_button.clicked.connect(self.manual_controller.cancel)
+        self.copy_button.clicked.connect(self._copy_answer)
+        root.addWidget(self.footer)
+
+        grip_layout = QHBoxLayout()
+        grip_layout.setContentsMargins(0, 0, 0, 0)
+        grip_layout.addStretch(1)
+        grip_layout.addWidget(QSizeGrip(central))
+        root.addLayout(grip_layout)
+        self.setCentralWidget(central)
+
+        self._connect_row_signals()
+
+    def _connect_row_signals(self) -> None:
+        self.heard.ask_requested.connect(
+            lambda turn_id: self.manual_controller.ask_turns((turn_id,))
+        )
+
+    def _show_main_menu(self) -> None:
+        menu = self._create_main_menu()
+        menu.exec(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
+
+    def _create_main_menu(self) -> QMenu:
+        menu = QMenu(self)
+
+        mode_menu = menu.addMenu("Mode")
+        readable_modes = {
+            "meeting_copilot": "Meeting copilot",
+            "sales": "Sales",
+            "language_helper": "Language helper",
+            "interview_practice": "Interview practice",
+            "notes": "Notes",
+        }
+        for mode in _MODES:
+            action = mode_menu.addAction(readable_modes[mode])
+            action.setCheckable(True)
+            action.setChecked(self.config.llm.mode == mode)
+            action.triggered.connect(lambda checked=False, value=mode: self._change_mode(value))
+        mode_menu.menuAction().setText(
+            f"Mode\t{readable_modes[self.config.llm.mode]}"
+        )
+
+        stt_menu = menu.addMenu("Speech engine")
+        stt_menu.setEnabled(
+            self.view_model.state.session_state in {"listening", "paused"}
+        )
+        active_backend = self.view_model.state.backend or (
+            "local" if self.config.stt.backend == "local" else "deepgram"
+        )
+        for name, label in (("deepgram", "Deepgram"), ("local", "Local")):
+            action = stt_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(active_backend == name)
+            action.triggered.connect(lambda checked=False, value=name: self._switch_to_backend(value))
+        stt_menu.setToolTipsVisible(True)
+        for action in stt_menu.actions():
+            action.setToolTip("Deepgram sends audio to the cloud")
+        stt_menu.menuAction().setText(
+            f"Speech engine\t{active_backend.title() if active_backend else 'Unavailable'}"
+        )
+
+        menu.addSeparator()
+        menu.addAction("Session notes…", self._show_notes)
+        menu.addAction("Settings…", self._show_settings)
+        menu.addAction("Keyboard shortcuts", self._show_hotkey_help)
+        menu.addSeparator()
+        clear_action = QWidgetAction(menu)
+        clear_action.setText("Clear session…")
+        clear_button = QPushButton("Clear session…")
+        clear_button.setObjectName("dangerMenuItem")
+        clear_button.setMinimumWidth(248)
+        clear_button.clicked.connect(self._confirm_clear_session)
+        clear_button.clicked.connect(menu.close)
+        clear_action.setDefaultWidget(clear_button)
+        menu.addAction(clear_action)
+        menu.addAction("Quit", self.on_quit)
+        menu.setMinimumWidth(280)
+        return menu
+
+    def _switch_to_backend(self, target: str) -> None:
+        active = self.runtime.active_backend()
+        if active not in {"deepgram", "local"}:
+            self.runtime.event_bus.publish(
+                ErrorEvent(
+                    "ui-command",
+                    "Start listening before switching the STT backend.",
+                    True,
+                )
+            )
+            return
+        if target != active:
+            self._run_future(self.runtime.switch_backend(target))
 
     def _connect_bridge(self) -> None:
         self.bridge.audio_level.connect(self._on_audio_level)
@@ -491,11 +774,8 @@ class OverlayWindow(QMainWindow):
         self.view_model.configured_backend = config.stt.backend
         self._apply_font_size(config.ui.font_size)
         self.setWindowOpacity(config.ui.opacity)
-        self.mode.blockSignals(True)
-        self.mode.setCurrentText(config.llm.mode)
-        self.mode.blockSignals(False)
         self.language.blockSignals(True)
-        self.language.setCurrentText(config.stt.language)
+        self.language.setCurrentIndex(self.language.findData(config.stt.language))
         self.language.blockSignals(False)
         self.input_language.setCurrentText(config.stt.language)
         self.on_settings_saved(config, previous)
@@ -506,9 +786,9 @@ class OverlayWindow(QMainWindow):
         font.setPointSize(size)
         self.setFont(font)
         self.heard.setFont(font)
-        self.heard.document().setDefaultFont(font)
         self.answer.setFont(font)
-        self.answer.document().setDefaultFont(font)
+        for _, widget in getattr(self.heard, "_widgets", {}).values():
+            widget.text_label.setFont(font)
         QTimer.singleShot(0, self._sync_manual_action_heights)
 
     def showEvent(self, event) -> None:
@@ -516,7 +796,7 @@ class OverlayWindow(QMainWindow):
         self._sync_manual_action_heights()
 
     def _sync_manual_action_heights(self) -> None:
-        action_height = self.language.height() or self.language.sizeHint().height()
+        action_height = 36
         central = self.centralWidget()
         if central is None:
             return
@@ -582,7 +862,6 @@ class OverlayWindow(QMainWindow):
         self._first_delta_pending = False
         self._last_bridge_delta = None
         self._rendered_turns = None
-        self._rendered_answer = None
         self._render()
 
     def _on_answer_started(self, event) -> None:
@@ -612,6 +891,9 @@ class OverlayWindow(QMainWindow):
         self._render()
 
     def _on_status(self, event, backend) -> None:
+        if event.component == "session" and event.state == "starting":
+            self._session_clock_start = datetime.now().astimezone()
+            self.heard.set_clock_start(self._session_clock_start)
         self.view_model.apply(event, active_backend=backend)
         self._render()
 
@@ -634,37 +916,14 @@ class OverlayWindow(QMainWindow):
         elif action == "edit" and row is not None:
             self.open_input(row.text, (turn_id,))
 
-    def _selection_released(self) -> None:
-        cursor = self.heard.textCursor()
-        if not cursor.hasSelection():
+    def _selection_released(self, text: str = "", source_turn_ids: tuple = ()) -> None:
+        text = text.strip()
+        if not text or not source_turn_ids:
             self.ask_selection_button.hide()
             return
-        rows = self.view_model.turn_list.rows
-        document = self.heard.document()
-        selected_text = []
-        selected_rows = []
-        search_from = QTextCursor(document)
-        for row in rows:
-            row_cursor = document.find(row.text, search_from)
-            if row_cursor.isNull():
-                continue
-            start = max(cursor.selectionStart(), row_cursor.selectionStart())
-            end = min(cursor.selectionEnd(), row_cursor.selectionEnd())
-            if end > start:
-                fragment = QTextCursor(document)
-                fragment.setPosition(start)
-                fragment.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
-                selected_text.append(fragment.selectedText())
-                selected_rows.append(row)
-            search_from.setPosition(row_cursor.selectionEnd())
-        text = "\n".join(selected_text).strip()
-        if not selected_rows:
-            self.ask_selection_button.hide()
-            return
-        source_ids = tuple(row.turn_id for row in selected_rows)
         lang = self.language.currentText()
-        self.selection_state.set(text, source_ids, lang)
-        self.view_model.turn_list.set_selection(text, source_ids, lang)
+        self.selection_state.set(text, tuple(source_turn_ids), lang)
+        self.view_model.turn_list.set_selection(text, tuple(source_turn_ids), lang)
         self.ask_selection_button.setVisible(bool(text.strip()))
 
     def _ask_selection(self) -> None:
@@ -677,8 +936,10 @@ class OverlayWindow(QMainWindow):
         self.ask_selection_button.hide()
 
     def _show_transcript_menu(self, point: QPoint) -> None:
-        cursor = self.heard.cursorForPosition(point)
-        row_index = cursor.blockNumber()
+        item = self.heard.itemAt(point)
+        if item is None:
+            return
+        row_index = self.heard.row(item)
         rows = self.view_model.turn_list.rows
         if row_index < 0 or row_index >= len(rows):
             return
@@ -784,8 +1045,8 @@ class OverlayWindow(QMainWindow):
         QToolTip.showText(
             QCursor.pos(),
             text,
-            self.help_button,
-            self.help_button.rect(),
+            self.menu_button,
+            self.menu_button.rect(),
             10000,
         )
 
@@ -803,34 +1064,38 @@ class OverlayWindow(QMainWindow):
 
     def _render(self) -> None:
         state = self.view_model.state
-        dot_colors = {
-            "idle": "#7b8794",
-            "starting": "#edc45c",
-            "listening": "#55d69a",
-            "paused": "#edc45c",
-            "stopping": "#edc45c",
-            "error": "#f05d5e",
-        }
-        self.dot.setStyleSheet(f"color: {dot_colors.get(state.session_state, '#7b8794')};")
-        self.status.setText(state.status_text)
+        dot_status = state.session_state
+        if state.no_audio_warning:
+            dot_status = "warning"
+        elif state.answer_active:
+            dot_status = "answering"
+        self.dot.setProperty("dot_status", dot_status)
+        self.dot.style().unpolish(self.dot)
+        self.dot.style().polish(self.dot)
+        status_text = state.status_text
+        if state.no_audio_warning and state.session_state == "listening":
+            status_text = "No sound"
+        elif state.answer_active:
+            status_text = "Answering…"
+        elif state.session_state == "idle":
+            status_text = "Ready"
+        self.status.setText(status_text)
         self.level.setValue(int(state.level * 100))
-        self.backend.setText(state.backend.title() if state.backend else "STT")
-        backend_tooltips = {
-            "deepgram": (
-                "Active: Deepgram cloud. Click to switch to local Whisper; "
-                "audio is sent to Deepgram while cloud STT is active."
-            ),
-            "local": (
-                "Active: local Whisper. Click to switch to Deepgram cloud; "
-                "captured audio will be sent to Deepgram."
-            ),
-        }
-        self.backend.setToolTip(
-            backend_tooltips.get(
-                state.backend,
-                "Start listening to activate STT. Use Settings to choose the "
-                "default backend.",
-            )
+        mode_name = {
+            "meeting_copilot": "Meeting copilot",
+            "language_helper": "Language helper",
+            "interview_practice": "Interview practice",
+        }.get(self.config.llm.mode, self.config.llm.mode.title())
+        backend_name = state.backend.title() if state.backend else (
+            "Local" if self.config.stt.backend == "local" else "Deepgram"
+        )
+        self.subtitle.setText(f"{mode_name} · {backend_name}")
+        self.ask_hint.setText(
+            "Hover a line, then click Ask"
+            if state.llm_enabled
+            else "Transcription only"
+            if state.session_state != "idle"
+            else "Hover a line, then click Ask"
         )
         banner = state.error or (
             "No system audio detected — is the call playing on the selected output device?"
@@ -842,129 +1107,49 @@ class OverlayWindow(QMainWindow):
         self.banner.setVisible(bool(banner))
         rows = self.view_model.turn_list.rows
         turns_key = tuple(
-            (row.turn_id, row.text, row.lang, row.outcome, row.status, row.reason)
+            (
+                row.turn_id,
+                row.text,
+                row.lang,
+                row.outcome,
+                row.status,
+                row.reason,
+                row.t_start,
+                row.t_end,
+            )
             for row in rows
         )
         if self._rendered_turns != turns_key:
             scrollbar = self.heard.verticalScrollBar()
             old_scroll = scrollbar.value()
-            fragments = []
-            for row in rows:
-                status_text = {
-                    "question": "Q",
-                    "unclear": "Q·AI",
-                    "manual": "Q·M",
-                    "answering": "answering",
-                    "answered": "answered",
-                    "not_answered": "not answered",
-                    "aborted": "stopped",
-                    "superseded": "replaced",
-                }.get(row.status, row.status)
-                if row.status == "not_answered":
-                    background, border, ask_color = "#49371c", "#ef9f32", "#ffb84d"
-                elif row.reason == "manual" or row.status == "manual":
-                    background, border, ask_color = "#20364a", "#63aee8", "#d7e1eb"
-                elif row.status in {"question", "answering", "answered"}:
-                    background, border, ask_color = "#20372d", "#55d69a", "#d7e1eb"
-                else:
-                    background, border, ask_color = "#252c35", "#465262", "#d7e1eb"
-                ask_style = (
-                    "background:#df8d26;color:#171b22;font-weight:bold;"
-                    "padding:3px 8px;border-radius:4px;text-decoration:none"
-                    if row.status == "not_answered"
-                    else f"color:{ask_color};border:1px solid {border};"
-                    "padding:3px 8px;border-radius:4px;text-decoration:none"
-                )
-                if row.reason == "manual":
-                    status_text = (
-                        "Q·M"
-                        if row.status == "manual"
-                        else f"Q·M · {status_text}"
-                    )
-                elif row.reason == "llm_gate":
-                    status_text = (
-                        "Q·AI"
-                        if row.status in {"question", "unclear"}
-                        else f"Q·AI · {status_text}"
-                    )
-                fragments.append(
-                    f'<p style="margin:3px 1px;padding:9px 7px;min-height:36px;'
-                    f'background:{background};border-left:3px solid {border};">'
-                    f'<span style="color:#a4afbd">{row.turn_id} · '
-                    f'{html.escape(status_text)}</span> &nbsp;'
-                    f'{html.escape(row.text)}'
-                    f' &nbsp; <a href="ask:{row.turn_id}" title="Ask this line" '
-                    f'style="{ask_style}">Ask</a>'
-                    f' &nbsp; <a href="edit:{row.turn_id}" title="Edit and ask" '
-                    'style="display:inline-block;color:#d7e1eb;background:#354354;'
-                    'border:1px solid #53667c;padding:1px 5px;border-radius:4px;'
-                    'text-decoration:none;font-size:13px">✏</a>'
-                    "</p>"
-                )
-            self.heard.setHtml("".join(fragments))
+            self.heard.update_rows(rows)
+            self.heard.set_clock_start(self._session_clock_start)
             if self.view_model.turn_list.hovered or self.view_model.turn_list.scrolled_up:
                 scrollbar.setValue(min(old_scroll, scrollbar.maximum()))
             else:
                 scrollbar.setValue(scrollbar.maximum())
                 self.view_model.turn_list.scroll_to_latest()
             self._rendered_turns = turns_key
-        self.partial_label.setText(
-            "<b>LIVE · UNFINISHED</b><br>"
-            f"<i>{html.escape(state.partial)}</i>"
-            if state.partial
-            else ""
-        )
+        for _, widget in getattr(self.heard, "_widgets", {}).values():
+            widget.setFont(self.font())
+            widget.text_label.setFont(self.font())
+            widget.ask_button.setEnabled(state.llm_enabled)
+        self.partial_label.setText(state.partial)
         self.partial_label.setVisible(bool(state.partial))
-        answer = state.answer.replace(" -  ", " •  ")
-        if answer != self._rendered_answer:
-            self.answer.setPlainText(answer)
-            self.answer.moveCursor(QTextCursor.MoveOperation.End)
-            self.answer.ensureCursorVisible()
-            self._rendered_answer = answer
-        asked = (
-            f'"{state.question}"  [{state.question_reason}]'
-            if state.question
-            else ""
-        )
-        self.asked_question.setText(asked)
-        self.asked_question.setToolTip(state.question)
+        self.answer_card.set_state(state)
         self._update_new_turns_button()
         self.ask_selection_button.setVisible(
             self.ask_selection_button.isVisible()
             and bool(self.selection_state.get().text.strip())
         )
-        self.timing.setText(state.timing_text)
-        self.timing.setVisible(bool(state.timing_text))
-        self.start_button.setText(
-            "Stop"
-            if state.session_state in {"listening", "paused"}
-            else "Start"
-        )
+        self.ask_selection_button.setEnabled(state.llm_enabled)
         busy = state.session_state in {"starting", "stopping"}
-        self.start_button.setEnabled(not busy)
-        for control in (
-            self.mode,
-            self.language,
-            self.clear_button,
-            self.notes_button,
-            self.settings_button,
-        ):
-            control.setEnabled(not busy)
-        self.backend.setEnabled(
-            not busy and state.session_state in {"listening", "paused"}
-        )
-        self.pause_button.setText("Resume" if state.session_state == "paused" else "Pause")
-        self.pause_button.setEnabled(state.session_state in {"listening", "paused"})
-        self.cancel_button.setEnabled(state.answer_active)
-        can_regenerate = state.llm_enabled and state.selected_question_id is not None
-        self.regenerate_button.setEnabled(can_regenerate)
-        self.shorter_button.setEnabled(can_regenerate)
-        self.longer_button.setEnabled(can_regenerate)
-        self.copy_button.setEnabled(bool(state.answer))
+        self.language.setEnabled(not busy)
+        self.footer.set_state(state)
         if self.demo_mode:
             self.start_button.setEnabled(False)
             self.pause_button.setEnabled(False)
-            self.backend.setEnabled(False)
+            self.stop_listening_button.setEnabled(False)
             if not state.error:
                 self.banner.setText("Demo preview — no audio or STT session is active.")
                 self.banner.setToolTip("")
@@ -975,6 +1160,18 @@ class OverlayWindow(QMainWindow):
     def set_demo_mode(self) -> None:
         self.demo_mode = True
         self._render()
+
+    def _answer_height_changed(self, *_args) -> None:
+        sizes = self.splitter.sizes()
+        if len(sizes) >= 2:
+            answer_height = max(120, min(400, sizes[1]))
+            try:
+                self.store.save_layout({"answer_height": answer_height})
+            except (OSError, ValueError) as error:
+                _logger.warning(
+                    "Answer height save failed class=%s",
+                    type(error).__name__,
+                )
 
     def _copy_answer(self) -> None:
         QApplication.clipboard().setText(self.view_model.state.answer)
@@ -994,7 +1191,7 @@ class OverlayWindow(QMainWindow):
                 self.setGeometry(rect)
                 return
         bounds = primary.availableGeometry() if primary else QRect(0, 0, 1280, 800)
-        width, height = 440, 580
+        width, height = 440, 700
         self.resize(width, height)
         self.move(bounds.right() - width - 18, bounds.top() + 50)
 
@@ -1019,6 +1216,8 @@ class OverlayWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        if hasattr(self, "footer"):
+            self.footer.set_compact(self.width() < 420)
         if hasattr(self, "_geometry_timer"):
             self._geometry_timer.start()
 
@@ -1083,15 +1282,31 @@ class QProgressLevel(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        from PySide6.QtWidgets import QProgressBar
-
-        self.bar = QProgressBar(self)
-        self.bar.setRange(0, 100)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedSize(QSize(46, 9))
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.bar)
+        self._value = 0
+        self.setFixedSize(QSize(28, 24))
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAccessibleName("Audio level")
 
     def setValue(self, value: int) -> None:
-        self.bar.setValue(value)
+        self._value = max(0, min(100, value))
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        color = QColor(OK)
+        color.setAlpha(100 + round(self._value * 1.55))
+        painter.setBrush(color)
+        scale = 0.45 + self._value / 100 * 0.55
+        heights = (12, 20, 16)
+        for index, height in enumerate(heights):
+            bar_height = round(height * scale)
+            painter.drawRoundedRect(
+                2 + index * 8,
+                self.height() - bar_height,
+                4,
+                bar_height,
+                1,
+                1,
+            )

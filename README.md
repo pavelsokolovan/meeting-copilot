@@ -216,9 +216,13 @@ python -m pip install -e ".[dev,llm]"
 Set `ANTHROPIC_API_KEY` in the `.env` file beside `config.toml`, or set it in
 your environment. A process environment value takes precedence over `.env`.
 Never share or commit the key. `config.toml` selects the model and answer mode.
-The default is `meeting_copilot`, which uses session notes and recent
-conversation to suggest a general meeting reply. Use `--mode sales` when you
-want the stricter sales-only behavior. `llm.user_language` is used by
+The default is `meeting_copilot`, which uses the model's general knowledge and
+reasoning to answer questions, with session notes and recent conversation as
+optional additional context. Missing or unrelated notes must not prevent an
+answer. All answering modes follow this policy, without inventing personal or
+company-specific facts, prices, terms, or commitments. Use `--mode sales` for
+sales-oriented replies; `notes` remains a conversation summarizer rather than
+a question-answering mode. `llm.user_language` is used by
 `language_helper`.
 
 Ask a question without a microphone or STT model:
@@ -345,6 +349,27 @@ service, run the scripted demo:
 python tools\ui_demo.py
 ```
 
+## Overlay redesign (M7b)
+
+M7b changes the overlay to a compact, mouse-first layout:
+
+- the header contains status, language, the **☰** menu and hide control;
+- transcript rows keep stable Ask/edit actions and support selectable text;
+- the answer card is resizable by the vertical splitter and owns the answer
+  actions, including **Stop answer** while streaming;
+- the footer provides **Ask last line**, **2**, **3**, **Type…**, pause/resume
+  and one listening stop control;
+- hover a transcript line, then click **Ask**; clicking its text does not ask;
+- **Type…** opens an editable question box, prefilled from selected text or the
+  latest line when available. Click **Send** to ask or **Cancel** to close.
+  It is temporarily disabled only while listening starts or stops;
+- secondary actions move to the **☰** menu;
+- unanswered transcript rows are neutral rather than orange.
+
+The answer panel starts at 280 px, grows proportionally when the window is
+resized, and saves its splitter height in
+`%LOCALAPPDATA%\MeetingCopilot\ui-settings.json` under `layout.answer_height`.
+
 ### Manual M7 acceptance steps (Windows)
 
 1. Install the extras above. Run `python tools\list_devices.py` and note an
@@ -408,17 +433,19 @@ python tools\ui_demo.py
 
 ### Manual question controls (M7a)
 
-The HEARD list keeps the latest `detect.retain_turns` lines. Each line has an
-**Ask** link and an edit button. The footer has **Ask last**, **Last 2**,
-**Last 3** and **Type…**. You can also select text and click **Ask ▶**, or
-right-click a line for actions such as **Ask with previous line**. Use **Stop**
-to cancel an answer. These actions work with the mouse; shortcuts are optional.
+The transcript keeps the latest `detect.retain_turns` lines. Hover a line to
+show its **Ask** button; it is hidden on other lines. The footer has
+**Ask last line**, **2**, **3** and **Type…**. You can also select text and
+click **Ask selection**, or right-click a line for actions such as
+**Edit and ask…** and **Ask with previous line**. A ✓ beside a line means its
+answer completed. Use **Stop answer** to cancel an answer. These actions work
+with the mouse; shortcuts are optional.
 
 While someone is speaking, changing speech text appears in italics at the
 bottom of the HEARD panel as **LIVE · UNFINISHED**. It is not a finalized
-transcript line yet. ANSWER shows only the latest question and answer. To return
-to an earlier question, click its **Ask** link in HEARD or select its text and
-click **Ask ▶**; this requests a fresh answer.
+transcript line yet. The answer card shows only the latest question and answer.
+To return to an earlier question, hover its line and click **Ask**, or select
+its text and click **Ask selection**; this requests a fresh answer.
 
 The **Clear** button beside **Notes** asks for confirmation, then clears the
 transcript, current answer, conversation history, and session notes from memory.
@@ -436,9 +463,9 @@ or another program, change its value or set it to `""`.
 
 1. Start `python -m copilot --overlay`, then click **Start** and play a test
    meeting recording through the selected output device.
-2. When a line appears in HEARD, click its **Ask** link. Confirm an answer
-   starts. If auto-detection skipped the line, it should say **not answered**
-   and the Ask control should stand out in orange.
+2. When a line appears in the transcript, hover it and click **Ask**. Confirm
+   an answer starts. If auto-detection skipped the line, it remains neutral;
+   Ask appears only while its row is hovered.
 3. Use **Ask last** for the newest line, then use **Last 2** for a question
    split across two lines. Confirm the selected lines are joined in one answer.
 4. Drag across part of a line or across two lines. Click **Ask ▶** and check

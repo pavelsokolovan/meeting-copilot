@@ -15,9 +15,11 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from copilot.core import initialize_application  # noqa: E402
 from copilot.events import (  # noqa: E402
+    AudioLevel,
     AnswerDelta,
     AnswerDone,
     AnswerStarted,
+    ErrorEvent,
     QuestionDetected,
     StatusChanged,
     TranscriptFinal,
@@ -96,6 +98,29 @@ def main() -> int:
         bus.publish(StatusChanged("stt", "selected", "demo"))
         bus.publish(StatusChanged("stt", "ready", "demo"))
         bus.publish(StatusChanged("session", "listening", ""))
+        for turn_id, text in enumerate(
+            (
+                "Today we review the launch timeline.",
+                "Who owns the final migration checklist?",
+                "The client is waiting for an update.",
+                "Can engineering confirm the API version?",
+                "We can ship after the security review.",
+                "What is blocked before Friday?",
+                "Please share the release notes.",
+                "The next meeting starts at three.",
+            ),
+            start=1,
+        ):
+            bus.publish(
+                TurnCommitted(
+                    turn_id=turn_id,
+                    text=text,
+                    lang="en",
+                    t_start=float(turn_id * 12),
+                    t_end=float(turn_id * 12 + 8),
+                    outcome="question" if turn_id in (2, 4, 6) else "dropped",
+                )
+            )
         bus.publish(TranscriptPartial("So the rollout could start next month", "en", 1.0))
         bus.publish(
             TranscriptFinal(
@@ -145,6 +170,12 @@ def main() -> int:
                 )
             ),
         )
+        QTimer.singleShot(3800, lambda: bus.publish(StatusChanged("session", "paused", "")))
+        QTimer.singleShot(4300, lambda: bus.publish(StatusChanged("session", "listening", "")))
+        QTimer.singleShot(4800, lambda: bus.publish(AudioLevel(0.0)))
+        QTimer.singleShot(5400, lambda: bus.publish(StatusChanged("stt", "ready", "local")))
+        QTimer.singleShot(6500, lambda: bus.publish(StatusChanged("llm", "disabled", "Claude is disabled")))
+        QTimer.singleShot(7500, lambda: bus.publish(ErrorEvent("demo", "Demo error state", False)))
 
     QTimer.singleShot(500, publish_demo_events)
     app.aboutToQuit.connect(quit_app)

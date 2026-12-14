@@ -22,6 +22,7 @@ _OVERRIDE_FIELDS = {
     "ui": {"font_size", "opacity"},
 }
 _GEOMETRY_FIELDS = {"x", "y", "width", "height"}
+_LAYOUT_FIELDS = {"answer_height"}
 
 
 def default_user_settings_path() -> Path:
@@ -37,6 +38,7 @@ class UserSettingsStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path is not None else default_user_settings_path()
         self.window: dict[str, int] = {}
+        self.layout: dict[str, int] = {}
         self.overrides: dict[str, dict[str, Any]] = {}
         self._loaded = False
 
@@ -46,7 +48,7 @@ class UserSettingsStore:
         self._loaded = True
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            self.window, self.overrides = self._validate_data(data)
+            self.window, self.layout, self.overrides = self._validate_data(data)
         except FileNotFoundError:
             return
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
@@ -59,18 +61,21 @@ class UserSettingsStore:
                     self._report(bus, "Corrupt UI settings were left in place because the .corrupt file already exists.")
             except OSError:
                 self._report(bus, "Corrupt UI settings could not be renamed.")
-            self.window, self.overrides = {}, {}
+            self.window, self.layout, self.overrides = {}, {}, {}
 
     @staticmethod
-    def _validate_data(data: Any) -> tuple[dict[str, int], dict[str, dict[str, Any]]]:
+    def _validate_data(
+        data: Any,
+    ) -> tuple[dict[str, int], dict[str, int], dict[str, dict[str, Any]]]:
         if (
             not isinstance(data, dict)
-            or set(data) - {"schema_version", "window", "overrides"}
+            or set(data) - {"schema_version", "window", "layout", "overrides"}
             or type(data.get("schema_version")) is not int
             or data.get("schema_version") != 1
         ):
             raise ValueError("unsupported schema")
         window = data.get("window", {})
+        layout = data.get("layout", {})
         overrides = data.get("overrides", {})
         if not isinstance(window, dict) or set(window) - _GEOMETRY_FIELDS:
             raise ValueError("invalid window geometry")
@@ -80,6 +85,14 @@ class UserSettingsStore:
             raise ValueError("geometry values must be integers")
         if window and (window["width"] < 1 or window["height"] < 1):
             raise ValueError("window dimensions must be positive")
+        if not isinstance(layout, dict) or set(layout) - _LAYOUT_FIELDS:
+            raise ValueError("invalid layout section")
+        if layout and set(layout) != _LAYOUT_FIELDS:
+            raise ValueError("layout must contain answer_height")
+        if layout and type(layout["answer_height"]) is not int:
+            raise ValueError("answer_height must be an integer")
+        if layout and not 120 <= layout["answer_height"] <= 400:
+            raise ValueError("answer_height must be between 120 and 400")
         if not isinstance(overrides, dict) or set(overrides) - set(_OVERRIDE_FIELDS):
             raise ValueError("invalid override section")
         cleaned: dict[str, dict[str, Any]] = {}
@@ -91,7 +104,7 @@ class UserSettingsStore:
                 if not isinstance(local, dict) or set(local) != {"model"}:
                     raise ValueError("invalid stt.local overrides")
             cleaned[section] = dict(values)
-        return dict(window), cleaned
+        return dict(window), dict(layout), cleaned
 
     def merged_config(self, config: AppConfig, bus: EventBus | None = None) -> AppConfig:
         self.load(bus)
@@ -125,17 +138,28 @@ class UserSettingsStore:
         self._save()
 
     def save_overrides(self, overrides: dict[str, dict[str, Any]]) -> None:
-        _, cleaned = self._validate_data(
+        _, _, cleaned = self._validate_data(
             {"schema_version": 1, "overrides": overrides}
         )
         self.load()
         self.overrides = cleaned
         self._save()
 
+    def save_layout(self, layout: dict[str, int]) -> None:
+        if set(layout) != _LAYOUT_FIELDS:
+            raise ValueError("layout must contain answer_height")
+        _, cleaned_layout, _ = self._validate_data(
+            {"schema_version": 1, "layout": layout}
+        )
+        self.load()
+        self.layout = cleaned_layout
+        self._save()
+
     def _save(self) -> None:
         payload = {
             "schema_version": 1,
             "window": self.window,
+            "layout": self.layout,
             "overrides": self.overrides,
         }
         temporary_path: Path | None = None

@@ -5,13 +5,14 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+from .styles import DANGER, MUTED, OK, WARNING
 
 
 class TrayController:
     def __init__(self, app, window, runtime, on_notes, on_settings, on_quit) -> None:
         self.window = window
         self.runtime = runtime
-        self.tray = QSystemTrayIcon(self._icon("#7b8794"), app)
+        self.tray = QSystemTrayIcon(self._icon(MUTED), app)
         self.menu = QMenu()
         self.toggle_action = self.menu.addAction("Show overlay")
         self.listen_action = self.menu.addAction("Start listening")
@@ -77,14 +78,14 @@ class TrayController:
 
     def update_status(self, state: str) -> None:
         colors = {
-            "listening": "#55d69a",
-            "paused": "#edc45c",
-            "error": "#f05d5e",
-            "starting": "#edc45c",
-            "stopping": "#edc45c",
-            "idle": "#7b8794",
+            "listening": OK,
+            "paused": WARNING,
+            "error": DANGER,
+            "starting": WARNING,
+            "stopping": WARNING,
+            "idle": MUTED,
         }
-        self.tray.setIcon(self._icon(colors.get(state, "#7b8794")))
+        self.tray.setIcon(self._icon(colors.get(state, MUTED)))
         active = state in {"listening", "paused", "starting", "stopping"}
         self.listen_action.setText(
             "Stop listening" if active else "Start listening"
