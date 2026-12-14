@@ -661,6 +661,21 @@ class OverlayWindow(QMainWindow):
         if target != active:
             self._run_future(self.runtime.switch_backend(target))
 
+    def _toggle_auto_answer(self, enabled: bool) -> None:
+        self.config = self.config.model_copy(
+            update={
+                "detect": self.config.detect.model_copy(update={"auto_answer": enabled})
+            }
+        )
+        self.runtime.config = self.config
+        session = getattr(self.runtime, "_session", None)
+        if session is not None and session.service is not None:
+            session.service._auto_answer = enabled
+        try:
+            self.store.save_overrides({"detect": {"auto_answer": enabled}})
+        except Exception:
+            pass
+
     def _connect_bridge(self) -> None:
         self.bridge.audio_level.connect(self._on_audio_level)
         self.bridge.transcript_partial.connect(self._on_partial)

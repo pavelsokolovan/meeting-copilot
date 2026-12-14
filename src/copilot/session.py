@@ -216,6 +216,7 @@ class ListeningSession:
             context=context,
             session_context=self.session_context,
             settings=self.config.llm,
+            auto_answer=self.config.detect.auto_answer,
         )
 
     def _subscribe_answer_gate(self) -> None:

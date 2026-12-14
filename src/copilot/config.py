@@ -58,6 +58,7 @@ class DetectSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: Literal["questions", "answer_all"]
+    auto_answer: bool = False
     merge_window_s: float = Field(gt=0, le=60)
     manual_last_turns: int = Field(default=2, ge=1, le=3)
     retain_turns: int = Field(default=20, ge=1, le=200)

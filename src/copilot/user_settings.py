@@ -18,6 +18,7 @@ from .events import ErrorEvent
 _OVERRIDE_FIELDS = {
     "audio": {"output_device"},
     "stt": {"backend", "language", "local"},
+    "detect": {"auto_answer"},
     "llm": {"model", "mode", "user_language"},
     "ui": {"font_size", "opacity"},
 }

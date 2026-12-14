@@ -62,6 +62,7 @@ class AnswerService:
         context: ConversationContext,
         session_context: SessionContext,
         settings: LlmSettings,
+        auto_answer: bool = True,
         clock=time.monotonic,
     ) -> None:
         self.bus = bus
@@ -70,6 +71,7 @@ class AnswerService:
         self.context = context
         self.session_context = session_context
         self.settings = settings
+        self._auto_answer = auto_answer
         self._clock = clock
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: int | None = None
@@ -102,6 +104,8 @@ class AnswerService:
         )
 
     def _on_question(self, question: QuestionDetected) -> None:
+        if question.reason != "manual" and not self._auto_answer:
+            return
         # Snapshot history in the synchronous event handler before any task yields.
         history = self.context.history_before(
             question.turn_id,

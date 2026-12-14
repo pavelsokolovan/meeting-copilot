@@ -55,6 +55,9 @@ class SettingsDialog(QDialog):
         self.llm_model = QLineEdit(config.llm.model)
         self.mode = self._combo(_MODES, config.llm.mode)
         self.user_language = self._combo(_LANGUAGES, config.llm.user_language)
+        self.auto_answer = QComboBox()
+        self.auto_answer.addItems(["No", "Yes"])
+        self.auto_answer.setCurrentText("Yes" if config.detect.auto_answer else "No")
         self.font_size = QSpinBox()
         self.font_size.setRange(8, 72)
         self.font_size.setValue(config.ui.font_size)
@@ -70,6 +73,7 @@ class SettingsDialog(QDialog):
         form.addRow("Claude model", self.llm_model)
         form.addRow("Answer mode", self.mode)
         form.addRow("User language", self.user_language)
+        form.addRow("Auto-detect & send questions", self.auto_answer)
         form.addRow("Overlay font size", self.font_size)
         form.addRow("Overlay opacity", self.opacity)
         self.key_status = QLabel()
@@ -210,6 +214,7 @@ class SettingsDialog(QDialog):
                 "language": self.language.currentText(),
                 "local": {"model": self.local_model.text().strip()},
             },
+            "detect": {"auto_answer": self.auto_answer.currentText() == "Yes"},
             "llm": {
                 "model": self.llm_model.text().strip(),
                 "mode": self.mode.currentText(),

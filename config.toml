@@ -18,6 +18,7 @@ max_utterance_s = 15
 
 [detect]
 mode = "questions"
+auto_answer = false
 merge_window_s = 1.5
 manual_last_turns = 2
 retain_turns = 20
