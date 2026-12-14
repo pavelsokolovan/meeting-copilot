@@ -48,6 +48,8 @@ class _PendingTurn:
     t_end: float
     t_final: float
     arrival: float
+    speech_end_mono: float | None = None
+    final_mono: float | None = None
 
 
 class _LoopScheduler:
@@ -173,6 +175,8 @@ class TurnAggregator:
                     pending.t_end = event.t_end
                     pending.t_final = arrival
                     pending.arrival = arrival
+                    pending.speech_end_mono = event.speech_end_mono
+                    pending.final_mono = event.final_mono
             if not flush_current and self._pending is None:
                 self._pending = _PendingTurn(
                     text=event.text,
@@ -181,6 +185,8 @@ class TurnAggregator:
                     t_end=event.t_end,
                     t_final=arrival,
                     arrival=arrival,
+                    speech_end_mono=event.speech_end_mono,
+                    final_mono=event.final_mono,
                 )
 
         if flush_current:
@@ -195,6 +201,8 @@ class TurnAggregator:
                     t_end=event.t_end,
                     t_final=arrival,
                     arrival=arrival,
+                    speech_end_mono=event.speech_end_mono,
+                    final_mono=event.final_mono,
                 )
 
         with self._lock:
@@ -254,6 +262,8 @@ class TurnAggregator:
                 pending.t_final,
                 wait_s,
                 pending.lang,
+                speech_end_mono=pending.speech_end_mono,
+                final_mono=pending.final_mono,
             )
             self._report_turn(turn, question, pending.lang)
             return turn
@@ -278,6 +288,8 @@ class TurnAggregator:
             pending.t_final,
             wait_s,
             pending.lang,
+            speech_end_mono=pending.speech_end_mono,
+            final_mono=pending.final_mono,
         )
         self._report_turn(turn, question, pending.lang)
         return turn
@@ -290,6 +302,8 @@ class TurnAggregator:
         wait_s: float,
         lang: str,
         exclude_turn_ids: tuple[int, ...] = (),
+        speech_end_mono: float | None = None,
+        final_mono: float | None = None,
     ) -> QuestionDetected | None:
         with self._lock:
             if (
@@ -323,6 +337,8 @@ class TurnAggregator:
             t_end=turn.t_end,
             lang=lang,
             exclude_turn_ids=exclude_turn_ids,
+            speech_end_mono=speech_end_mono,
+            final_mono=final_mono,
         )
         self.bus.publish(question)
         now = self._clock()

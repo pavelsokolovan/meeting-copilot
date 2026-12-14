@@ -344,6 +344,22 @@ def test_visual_states(window, session_state, title, pause_label):
     assert widget.pause_button.paused == (session_state == "paused")
 
 
+def test_cancel_start_is_visible_in_normal_and_compact_footer(window):
+    app, bus, _, widget = window
+    widget.show()
+    bus.publish(StatusChanged("session", "starting", ""))
+    app.processEvents()
+
+    assert widget.footer.start_button.isVisible()
+    assert widget.footer.start_button.isEnabled()
+    assert widget.footer.start_button.text() == "Cancel start"
+
+    widget.footer.set_compact(True)
+    app.processEvents()
+    assert widget.footer.start_button.isVisible()
+    assert widget.footer.compact_row.indexOf(widget.footer.start_button) >= 0
+
+
 def test_menu_items_exist_and_answer_height_is_saved(window):
     _, _, _, widget = window
     menu = widget.menu_button

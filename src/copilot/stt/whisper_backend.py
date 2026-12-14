@@ -316,6 +316,8 @@ class WhisperBackend:
                         lang=item.language,
                         t_start=utterance.t_start,
                         t_end=utterance.t_end,
+                        speech_end_mono=utterance.speech_end_monotonic,
+                        final_mono=finalized_at,
                     )
                 )
             self._queue.task_done()

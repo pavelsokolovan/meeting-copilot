@@ -7,10 +7,14 @@ from collections.abc import AsyncIterator, Callable
 import logging
 from pathlib import Path
 import threading
+import uuid
+from datetime import datetime
+import time
 
 from .audio.base import AUDIO_FRAME_BYTES, AUDIO_FRAME_DURATION_MS, AudioSource
 from .audio.devices import DeviceError, enumerate_devices, resolve_loopback_device
 from .audio.loopback import LoopbackAudioSource, LoopbackError
+from .audio.resilient import ResilientAudioSource
 from .config import AppConfig
 from .detect.pipeline import TurnAggregator
 from .event_bus import EventBus
@@ -33,6 +37,8 @@ from .stt.base import STTBackendError
 from .stt.manager import STTManager
 from .stt.pump import pump_audio
 from .vad import frame_rms
+from .session_log import SessionLog
+from .metrics import MetricsCollector
 
 
 _logger = logging.getLogger("copilot.session")
@@ -134,10 +140,33 @@ class ListeningSession:
         self._stop_lock = asyncio.Lock()
         self._gate_subscribed = False
         self.miss_recorder: MissRecorder | None = None
+        self._session_log: SessionLog | None = None
+        self._metrics: MetricsCollector | None = None
+        self._session_id: str | None = None
 
     async def start(self) -> None:
         self.bus.publish(StatusChanged("session", "starting", ""))
         try:
+            self._session_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+            self._session_log = SessionLog(
+                allow_text=self.config.privacy.allow_transcript_logging,
+                keep_sessions=self.config.privacy.keep_sessions,
+            )
+            self._session_log.start()
+            self._session_log.record(
+                "session_start",
+                session_id=self._session_id,
+                language=self.config.stt.language,
+                backend=self.config.stt.backend,
+            )
+            from .session_log import default_sessions_directory
+
+            self._metrics = MetricsCollector(
+                self.bus,
+                self._session_id,
+                default_sessions_directory(),
+            )
+            self._metrics.start()
             prompt = load_prompt(self.config_path, self.config.llm.mode)
             context = ConversationContext(self.config.llm.context_turns)
             self.aggregator = TurnAggregator(
@@ -154,9 +183,22 @@ class ListeningSession:
                 config_path=self.config_path,
             )
             self._create_answer_service(context, prompt)
+            _logger.info("Listening startup phase=enumerate_devices")
             devices = await asyncio.to_thread(self.device_enumerator)
             device = resolve_loopback_device(devices, self.config.audio.output_device)
+            _logger.info(
+                "Listening startup phase=stt_start device=%s",
+                device.name,
+            )
             source = self.audio_source_factory(device)
+            if isinstance(source, LoopbackAudioSource):
+                source = ResilientAudioSource(
+                    device,
+                    self.audio_source_factory,
+                    bus=self.bus,
+                    selection=self.config.audio.output_device,
+                    device_enumerator=self.device_enumerator,
+                )
             self.controlled = ControlledAudioSource(
                 source,
                 lambda rms: self.bus.publish(AudioLevel(rms)),
@@ -174,8 +216,40 @@ class ListeningSession:
                 self.service.start()
             self._pump_task = asyncio.create_task(self._run_pump())
             self.bus.publish(StatusChanged("session", "listening", ""))
+        except asyncio.CancelledError:
+            _logger.warning("Listening startup cancelled")
+            if self._session_log is not None:
+                self._session_log.record(
+                    "error",
+                    component="session",
+                    recoverable=True,
+                    detail="Listening startup cancelled",
+                )
+            try:
+                await self._cleanup(abort=True)
+            except Exception as cleanup_error:
+                _logger.error(
+                    "Cancelled startup cleanup failed class=%s",
+                    type(cleanup_error).__name__,
+                )
+            self.bus.publish(
+                ErrorEvent("session", "Listening startup was cancelled.", True)
+            )
+            self.bus.publish(StatusChanged("session", "idle", "Cancelled"))
+            raise
         except Exception as error:
             message = self._safe_startup_message(error)
+            _logger.error(
+                "Listening startup failed class=%s phase=unknown",
+                type(error).__name__,
+            )
+            if self._session_log is not None:
+                self._session_log.record(
+                    "error",
+                    component="session",
+                    recoverable=False,
+                    detail=self._safe_log_detail(message),
+                )
             try:
                 await self._cleanup(abort=True)
             except Exception as cleanup_error:
@@ -298,6 +372,14 @@ class ListeningSession:
         await self._cleanup(abort=True)
 
     async def _cleanup(self, *, abort: bool) -> None:
+        if self._session_log is not None:
+            self._session_log.record(
+                "session_end",
+                session_id=self._session_id,
+                aborted=abort,
+            )
+            self._session_log.close()
+            self._session_log = None
         task = self._pump_task
         if task is asyncio.current_task():
             self._pump_task = None
@@ -348,6 +430,11 @@ class ListeningSession:
         if isinstance(error, (DeviceError, LoopbackError, STTBackendError, PromptError)):
             return str(error)
         return f"Listening session failed ({type(error).__name__})."
+
+    @staticmethod
+    def _safe_log_detail(message: str) -> str:
+        """Return a bounded user-facing startup message for session logs."""
+        return message[:500]
 
     def pause(self) -> bool:
         if self.controlled is None:

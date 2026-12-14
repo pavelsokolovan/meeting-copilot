@@ -34,6 +34,15 @@ def initialize_application(
     config = load_config(selected_config_path)
     log_path = setup_logging(log_directory)
     event_bus = EventBus()
+    from .diagnostics import initialize_diagnostics
+
+    initialize_diagnostics(log_directory or log_path.parent, event_bus)
+    from .performance import set_below_normal_priority
+
+    set_below_normal_priority(
+        getattr(getattr(config, "performance", None), "process_priority", "below_normal")
+        == "below_normal"
+    )
     foundation = ApplicationFoundation(
         application_name="Meeting Copilot",
         version=__version__,

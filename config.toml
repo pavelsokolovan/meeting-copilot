@@ -53,3 +53,7 @@ regenerate = "ctrl+alt+r"
 
 [privacy]
 allow_transcript_logging = false
+keep_sessions = 30
+
+[performance]
+process_priority = "below_normal"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime
 from time import perf_counter
 
@@ -36,7 +37,8 @@ from .settings_dialog import SettingsDialog
 from .styles import APP_STYLE, OK
 from .transcript import TranscriptList
 from .viewmodel import OverlayViewModel
-from ..events import ErrorEvent, SessionCleared
+from ..events import ErrorEvent, SessionCleared, StatusChanged
+from ..events import AnswerPainted
 from ..llm.session_context import SessionContext
 
 
@@ -96,6 +98,15 @@ class OverlayWindow(QMainWindow):
         self._last_bridge_delta: float | None = None
         self._first_delta_pending = False
         self._rendered_turns: tuple[tuple, ...] | None = None
+        self._partial_pending: str | None = None
+        self._partial_timer = QTimer(self)
+        self._partial_timer.setSingleShot(True)
+        self._partial_timer.setInterval(100)
+        self._partial_timer.timeout.connect(self._render_partial_coalesced)
+        self._start_timeout_timer = QTimer(self)
+        self._start_timeout_timer.setSingleShot(True)
+        self._start_timeout_timer.setInterval(50000)
+        self._start_timeout_timer.timeout.connect(self._cancel_stuck_start)
         self._session_clock_start: datetime | None = None
         self.demo_mode = False
         self._notes_card_visible = False
@@ -673,6 +684,8 @@ class OverlayWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Session notes…", self._show_notes)
         menu.addAction("Settings…", self._show_settings)
+        menu.addAction("Restart listening", self._restart_listening)
+        menu.addAction("Open logs folder", self._open_logs_folder)
         menu.addAction("Keyboard shortcuts", self._show_hotkey_help)
         menu.addSeparator()
         clear_action = QWidgetAction(menu)
@@ -736,12 +749,56 @@ class OverlayWindow(QMainWindow):
     def request_start(self) -> None:
         if not self.finish_notes_card():
             return
+        future = self.runtime.start_listening()
+        self._start_timeout_timer.start()
+
+        def completed(result) -> None:
+            self._start_timeout_timer.stop()
+            try:
+                result.result()
+            except TimeoutError:
+                self.runtime.event_bus.publish(
+                    ErrorEvent(
+                        "session",
+                        "Listening startup timed out. The start was cancelled; retry or change the audio/STT settings.",
+                        True,
+                    )
+                )
+                self.runtime.event_bus.publish(
+                    StatusChanged("session", "error", "Listening startup timed out")
+                )
+            except Exception as error:
+                self.runtime.event_bus.publish(
+                    ErrorEvent(
+                        "session",
+                        f"Listening could not be started ({type(error).__name__}).",
+                        False,
+                    )
+                )
+
+        future.add_done_callback(completed)
+
+    def _cancel_stuck_start(self) -> None:
+        self.runtime.event_bus.publish(
+            ErrorEvent(
+                "session",
+                "Listening startup is taking too long; cancelling.",
+                True,
+            )
+        )
         self._run_future(
-            self.runtime.start_listening(),
-            no_result="Listening could not be started.",
+            self.runtime.cancel_start_listening(),
+            no_result="Listening startup could not be cancelled.",
         )
 
     def _toggle_listening(self) -> None:
+        if self.view_model.state.session_state == "starting":
+            self._start_timeout_timer.stop()
+            self._run_future(
+                self.runtime.cancel_start_listening(),
+                no_result="Listening startup could not be cancelled.",
+            )
+            return
         if self.view_model.state.session_state in {"listening", "paused"}:
             self._run_future(
                 self.runtime.stop_listening(),
@@ -886,6 +943,24 @@ class OverlayWindow(QMainWindow):
         ).exec()
         self.refresh_notes_summary()
 
+    def _open_logs_folder(self) -> None:
+        from ..session_log import default_sessions_directory
+
+        folder = default_sessions_directory()
+        folder.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(folder))
+
+    def _restart_listening(self) -> None:
+        if self.view_model.state.session_state in {"starting", "stopping"}:
+            future = self.runtime.restart_listening()
+        else:
+            future = self.runtime.restart(config=self.config)
+        self._start_timeout_timer.start()
+        future.add_done_callback(
+            lambda result: self._start_timeout_timer.stop()
+        )
+
     def _settings_saved(self, config) -> None:
         previous = self.config
         self.config = config
@@ -945,11 +1020,23 @@ class OverlayWindow(QMainWindow):
 
     def _on_audio_level(self, event) -> None:
         self.view_model.apply(event)
-        self._render()
+        # AudioLevel only needs to update the level indicator.
+        if hasattr(self, "level"):
+            self.level.setValue(int(getattr(event, "rms", 0.0) * 100))
 
     def _on_partial(self, event) -> None:
         self.view_model.apply(event)
-        self._render()
+        self._partial_pending = event.text
+        self.partial_label.setText(event.text)
+        self.partial_label.setVisible(bool(event.text))
+        if not self._partial_timer.isActive():
+            self._partial_timer.start()
+
+    def _render_partial_coalesced(self) -> None:
+        if self._partial_pending is not None:
+            self.partial_label.setText(self._partial_pending)
+            self.partial_label.setVisible(bool(self._partial_pending))
+            self._partial_pending = None
 
     def _on_final(self, event) -> None:
         self.view_model.apply(event)
@@ -1003,6 +1090,9 @@ class OverlayWindow(QMainWindow):
             self._first_delta_pending = False
         self._render()
         if self._last_bridge_delta == bridge_time:
+            self.runtime.event_bus.publish(
+                AnswerPainted(str(event.question_id), perf_counter())
+            )
             _logger.info(
                 "Answer first-text bridge latency_ms=%.3f",
                 max(0.0, perf_counter() - bridge_time) * 1000,

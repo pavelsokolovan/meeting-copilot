@@ -35,6 +35,8 @@ class TranscriptFinal:
     lang: str
     t_start: float
     t_end: float
+    speech_end_mono: float | None = None
+    final_mono: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +51,8 @@ class QuestionDetected:
     t_end: float = 0.0
     lang: str = ""
     exclude_turn_ids: tuple[int, ...] = ()
+    speech_end_mono: float | None = None
+    final_mono: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +102,12 @@ class AnswerDone:
 class AnswerAborted:
     question_id: str
     reason: Literal["superseded", "cancelled", "failed", "refused"]
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerPainted:
+    question_id: str
+    t: float
 
 
 @dataclass(frozen=True, slots=True)

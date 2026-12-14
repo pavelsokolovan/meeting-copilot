@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from itertools import islice
 import logging
 import time
@@ -156,6 +157,30 @@ class DeepgramBackend:
 
         self._sender_task = asyncio.create_task(self._sender())
         self._receiver_task = asyncio.create_task(self._receiver())
+        self._sender_task.add_done_callback(self._task_done)
+        self._receiver_task.add_done_callback(self._task_done)
+
+    def _task_done(self, task: asyncio.Task) -> None:
+        if self._stopping or self._aborted or task.cancelled():
+            return
+        try:
+            error = task.exception()
+        except asyncio.CancelledError:
+            return
+        if error is not None:
+            self._terminal_async_now(
+                "Deepgram sender or receiver exited unexpectedly",
+                "retry_limit",
+            )
+
+    def _terminal_async_now(self, message: str, detail: str) -> None:
+        if self._terminal_error is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._terminal_async(message, detail))
+        except RuntimeError:
+            self._terminal(message, detail)
 
     async def push(self, pcm16: bytes) -> None:
         if len(pcm16) != AUDIO_FRAME_BYTES:
@@ -473,14 +498,15 @@ class DeepgramBackend:
             if self._socket is None:
                 await self._sleep_for(0.02)
                 continue
+            failed_socket = self._socket
             try:
-                data = await self._socket.recv()
+                data = await failed_socket.recv()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 if self._stopping:
                     return
-                await self._handle_receive_failure(exc)
+                await self._handle_receive_failure(exc, failed_socket=failed_socket)
                 continue
 
             if isinstance(data, bytes):
@@ -588,6 +614,8 @@ class DeepgramBackend:
 
     def _publish_final(self, event) -> None:
         self._last_partial_text = None
+        now = self._clock()
+        speech_end_mono = now
         frame_index = max(0, int(round(event.t_end / _FRAME_DURATION)))
         arrival_index = None
         for index, _ in reversed(self._arrival_times):
@@ -599,16 +627,24 @@ class DeepgramBackend:
                 (time_value for index, time_value in self._arrival_times if index == arrival_index),
                 None,
             )
-            if arrival is not None and self._latency_callback is not None:
-                self._latency_callback(max(0.0, self._clock() - arrival))
+            if arrival is not None:
+                speech_end_mono = arrival
+                if self._latency_callback is not None:
+                    self._latency_callback(max(0.0, now - arrival))
+        event = replace(
+            event,
+            speech_end_mono=speech_end_mono,
+            final_mono=now,
+        )
         self.event_bus.publish(event)
 
     async def _handle_send_failure(self) -> None:
         await self._handle_receive_failure(
-            STTBackendError("Deepgram network connection failed")
+            STTBackendError("Deepgram network connection failed"),
+            failed_socket=self._socket,
         )
 
-    async def _handle_receive_failure(self, exc: Exception) -> None:
+    async def _handle_receive_failure(self, exc: Exception, failed_socket=None) -> None:
         if self._terminal_error is not None or self._stopping:
             return
 
@@ -631,9 +667,11 @@ class DeepgramBackend:
         async with self._reconnect_lock:
             if self._terminal_error is not None or self._stopping:
                 return
-            await self._reconnect()
+            await self._reconnect(failed_socket)
 
-    async def _reconnect(self) -> None:
+    async def _reconnect(self, failed_socket=None) -> None:
+        if failed_socket is not None and self._socket is not failed_socket:
+            return
         backoffs = (0.5, 1.0, 2.0)
         for attempt in range(1, 4):
             if (

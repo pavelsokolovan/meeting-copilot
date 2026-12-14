@@ -111,9 +111,12 @@ class OverlayFooter(QFrame):
         error = state.session_state == "error"
         listening = state.session_state in {"listening", "paused", "answering"}
         busy = state.session_state in {"starting", "stopping"}
-        self.start_button.setVisible(idle or error)
-        self.start_button.setEnabled(not busy)
-        self.start_button.setText("Start listening")
+        starting = state.session_state == "starting"
+        self.start_button.setVisible(idle or error or starting)
+        self.start_button.setEnabled(not busy or starting)
+        self.start_button.setText(
+            "Cancel start" if starting else "Start listening"
+        )
         self.pause_button.setVisible(listening)
         self.pause_button.setEnabled(listening and not busy)
         self.pause_button.set_paused(state.session_state == "paused")
@@ -128,7 +131,6 @@ class OverlayFooter(QFrame):
         self.last_three_button.setVisible(listening)
         self.type_button.setVisible(True)
         self.type_button.setEnabled(not busy)
-        self.start_button.setVisible(idle or error)
         if idle or error:
             self.ask_last_button.hide()
             self.last_two_button.hide()
@@ -144,7 +146,6 @@ class OverlayFooter(QFrame):
                 self.last_two_button,
                 self.last_three_button,
                 self.type_button,
-                self.start_button,
                 self.pause_button,
                 self.stop_listening_button,
             ):

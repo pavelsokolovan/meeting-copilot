@@ -1,45 +1,62 @@
 metadata:
-  generated: "2026-12-09"
-  source_tasks: "doc/spec/M0-python-application-skeleton.md"
-  last_updated: "2026-12-09"
+  generated: "2026-12-14"
+  source_tasks: "doc/spec/M8 — Hardening (spec).md"
+  last_updated: "2026-12-14"
 
 summary:
-  total_tasks: 5
-  completed_tasks: 5
+  total_tasks: 7
+  completed_tasks: 7
   in_progress_tasks: 0
   pending_tasks: 0
   completion_percentage: 100.0
 
 tasks:
-  - task_id: "M0.1"
-    description: "Package and executable startup shell"
+  - task_id: "M8.1"
+    description: "Crash diagnostics"
     status: "completed"
-  - task_id: "M0.2"
-    description: "Pydantic configuration and TOML loading"
+  - task_id: "M8.2"
+    description: "STT hardening"
     status: "completed"
-  - task_id: "M0.3"
-    description: "Typed events and in-process EventBus"
+  - task_id: "M8.3"
+    description: "Audio recovery"
     status: "completed"
-  - task_id: "M0.4"
-    description: "Logging and integrated startup"
+  - task_id: "M8.4"
+    description: "Latency metrics and report"
     status: "completed"
-  - task_id: "M0.5"
-    description: "Clean-checkout verification and handover"
+  - task_id: "M8.5"
+    description: "Session log and export"
+    status: "completed"
+  - task_id: "M8.6"
+    description: "CPU tuning and soak tool"
+    status: "completed"
+  - task_id: "M8.7"
+    description: "README and soak/testing documentation"
     status: "completed"
 
 pending_tasks: []
 untracked_changes: []
 traceability_chain:
-  - chain_id: "TRACE-M0"
-    requirement: "M0"
-    plan_phase: "M0 Skeleton"
-    plan_item: "Increments 0.1-0.5"
-    tasks: ["M0.1", "M0.2", "M0.3", "M0.4", "M0.5"]
-    files: ["pyproject.toml", "config.toml", "src/copilot", "tests"]
+  - chain_id: "TRACE-M8"
+    requirement: "M8"
+    plan_phase: "Hardening"
+    plan_item: "M8.1-M8.7"
+    tasks: ["M8.1", "M8.2", "M8.3", "M8.4", "M8.5", "M8.6", "M8.7"]
+    files:
+      - "src/copilot/diagnostics.py"
+      - "src/copilot/audio/resilient.py"
+      - "src/copilot/stt/manager.py"
+      - "src/copilot/stt/deepgram_backend.py"
+      - "src/copilot/metrics.py"
+      - "src/copilot/session_log.py"
+      - "src/copilot/performance.py"
+      - "tools/"
+      - "README.md"
+      - "doc/testing.md"
     status: "complete"
 
 validation:
   passed: true
   errors: []
-  warnings: []
+  warnings:
+    - "Hardware soak and real-audio acceptance remain pending."
   blocking_issues: []

@@ -1,4 +1,5 @@
 import threading
+import asyncio
 from types import SimpleNamespace
 
 from copilot.config import load_config
@@ -114,5 +115,32 @@ def test_clear_session_resets_active_session_and_publishes_confirmation_event():
         assert sessions[0].cleared
         assert context.documents() == ()
         assert len(cleared) == 1
+    finally:
+        assert runtime.shutdown(timeout_s=2)
+
+
+def test_cancel_in_progress_listening_start_returns_runtime_to_idle():
+    class HangingSession(FakeSession):
+        async def start(self):
+            await asyncio.sleep(60)
+
+    runtime = CoreRuntime(
+        load_config(),
+        "config.toml",
+        EventBus(),
+        session_factory=lambda *args, **kwargs: HangingSession(*args, **kwargs),
+        start_timeout_s=5,
+    )
+    assert runtime.start_thread()
+    try:
+        start = runtime.start_listening()
+        import time
+        time.sleep(0.1)
+        assert runtime.cancel_start_listening().result(timeout=2)
+        try:
+            start.result(timeout=1)
+        except Exception:
+            pass
+        assert runtime.active_backend() is None
     finally:
         assert runtime.shutdown(timeout_s=2)

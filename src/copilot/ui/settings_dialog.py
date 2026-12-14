@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import Future
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -66,6 +67,12 @@ class SettingsDialog(QDialog):
         self.opacity.setRange(0.1, 1.0)
         self.opacity.setSingleStep(0.05)
         self.opacity.setValue(config.ui.opacity)
+        self.transcript_logging = QCheckBox("Save transcript text")
+        self.transcript_logging.setChecked(config.privacy.allow_transcript_logging)
+        self.process_priority = self._combo(
+            ("below_normal", "normal"),
+            config.performance.process_priority,
+        )
         form = QFormLayout()
         form.addRow("Audio output device", self.output)
         form.addRow("STT backend", self.backend)
@@ -76,6 +83,8 @@ class SettingsDialog(QDialog):
         form.addRow("Auto-detect & send questions", self.auto_answer)
         form.addRow("Overlay font size", self.font_size)
         form.addRow("Overlay opacity", self.opacity)
+        form.addRow("Privacy", self.transcript_logging)
+        form.addRow("Process priority", self.process_priority)
         self.key_status = QLabel()
         self.key_status.setWordWrap(True)
         form.addRow("API key status", self.key_status)
@@ -234,6 +243,12 @@ class SettingsDialog(QDialog):
             "ui": {
                 "font_size": self.font_size.value(),
                 "opacity": self.opacity.value(),
+            },
+            "privacy": {
+                "allow_transcript_logging": self.transcript_logging.isChecked(),
+            },
+            "performance": {
+                "process_priority": self.process_priority.currentText(),
             },
         }
         try:

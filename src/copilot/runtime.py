@@ -13,7 +13,7 @@ from typing import Literal
 
 from .config import AppConfig
 from .event_bus import EventBus
-from .events import ErrorEvent, SessionCleared
+from .events import ErrorEvent, SessionCleared, StatusChanged
 from .llm.prompts import PromptError, load_prompt
 from .llm.session_context import ContextDocument, SessionContext
 from .session import ListeningSession
@@ -37,6 +37,7 @@ class CoreRuntime:
         client_factory: Callable | None = None,
         device_enumerator: Callable | None = None,
         session_factory: Callable[..., ListeningSession] = ListeningSession,
+        start_timeout_s: float = 45.0,
     ) -> None:
         self.config = config
         self.config_path = str(config_path)
@@ -50,6 +51,7 @@ class CoreRuntime:
         if device_enumerator is not None:
             self._session_options["device_enumerator"] = device_enumerator
         self._session_factory = session_factory
+        self.start_timeout_s = max(5.0, start_timeout_s)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
@@ -131,10 +133,41 @@ class CoreRuntime:
             )
             self._set_session(session)
             try:
-                await session.start()
+                await asyncio.wait_for(
+                    session.start(),
+                    timeout=self.start_timeout_s,
+                )
             except Exception:
+                if self._session is session:
+                    await session.abort()
                 self._set_session(None)
                 raise
+
+    def cancel_start_listening(self) -> Future:
+        """Cancel an in-progress listener start and return the runtime to idle."""
+        return self._submit(self._cancel_start_listening())
+
+    def restart_listening(self) -> Future:
+        """Cancel a stuck start and immediately begin a new listening session."""
+        return self._submit(self._restart_listening())
+
+    async def _restart_listening(self) -> None:
+        await self._cancel_start_listening()
+        await self._start_listening()
+
+    async def _cancel_start_listening(self) -> bool:
+        session = self._session
+        if session is None:
+            return False
+        self._set_session(None)
+        try:
+            await asyncio.wait_for(session.abort(), timeout=5.0)
+        except Exception:
+            _logger.warning("Listening startup cancellation did not complete cleanly")
+        self.event_bus.publish(
+            StatusChanged("session", "idle", "Listening start cancelled")
+        )
+        return True
 
     def stop_listening(self) -> Future:
         return self._submit(self._stop_listening())

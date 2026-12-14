@@ -84,6 +84,13 @@ class PrivacySettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     allow_transcript_logging: bool = False
+    keep_sessions: int = Field(default=30, ge=1, le=3650)
+
+
+class PerformanceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    process_priority: Literal["below_normal", "normal"] = "below_normal"
 
 
 class UiSettings(BaseModel):
@@ -215,6 +222,7 @@ class AppConfig(BaseModel):
     ui: UiSettings
     hotkeys: HotkeySettings = Field(default_factory=HotkeySettings)
     privacy: PrivacySettings = Field(default_factory=PrivacySettings)
+    performance: PerformanceSettings = Field(default_factory=PerformanceSettings)
 
     @model_validator(mode="after")
     def validate_all_hotkeys_unique(self) -> "AppConfig":

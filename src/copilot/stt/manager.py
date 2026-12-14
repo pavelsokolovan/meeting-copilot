@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 import logging
 import math
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -72,6 +73,8 @@ class STTManager:
         self._manual_budget_override = False
         self._terminal_error: STTBackendError | None = None
         self._last_start_failure_reason: str | None = None
+        self._usage_last_saved_mono = 0.0
+        self._usage_save_failures = 0
 
     @property
     def active_backend(self) -> str | None:
@@ -414,9 +417,26 @@ class STTManager:
         if delta <= 0:
             return
         total = self._total_streamed_seconds + delta
+        now = time.monotonic()
+        force_save = getattr(backend, "_force_usage_save", False)
+        first_save = self._usage_last_saved_mono == 0.0
+        due = first_save or now - self._usage_last_saved_mono >= 10.0
+        if not force_save and not due:
+            self._total_streamed_seconds = total
+            self._last_backend_seconds = streamed
+            return
         try:
-            self._usage_store.save(total)
+            await asyncio.to_thread(self._usage_store.save, total)
+            self._usage_save_failures = 0
+            self._usage_last_saved_mono = now
         except UsageLedgerError as exc:
+            self._usage_save_failures += 1
+            self._usage_last_saved_mono = now
+            self._total_streamed_seconds = total
+            self._last_backend_seconds = streamed
+            if not first_save and self._usage_save_failures < 3:
+                _logger.warning("Periodic Deepgram usage save failed")
+                return
             cleanup_failed = False
             try:
                 await self._stop_provider(backend, graceful=False)
@@ -472,6 +492,8 @@ class STTManager:
         self._terminal_error = None
 
     async def _stop_provider(self, backend: STTBackend, *, graceful: bool) -> None:
+        if backend.name == "deepgram":
+            setattr(backend, "_force_usage_save", True)
         if graceful:
             try:
                 await backend.stop()

@@ -1,73 +1,78 @@
-batch_id: "M0"
-completed_tasks: ["M0.1", "M0.2", "M0.3", "M0.4", "M0.5"]
+batch_id: "M8"
+completed_tasks: ["M8.1", "M8.2", "M8.3", "M8.4", "M8.5", "M8.6", "M8.7"]
 blocked_tasks: []
 files_changed:
-  M0.1:
-    - file: "pyproject.toml"
-      change_type: "modified"
-      description: "Configured package metadata, Pydantic dependency, and Python 3.11+ support"
-    - file: "src/copilot"
+  M8:
+    - file: "src/copilot/diagnostics.py"
       change_type: "created"
-      description: "Created the application package and executable entry point"
-  M0.2:
-    - file: "src/copilot/config.py"
+      description: "Added privacy-safe exception hooks and native crash logging"
+    - file: "src/copilot/audio/resilient.py"
       change_type: "created"
-      description: "Added Pydantic models and TOML loading"
-    - file: "config.toml"
+      description: "Added resilient loopback reopen and default-device recovery"
+    - file: "src/copilot/metrics.py"
       change_type: "created"
-      description: "Added default application configuration"
-  M0.3:
-    - file: "src/copilot/events.py"
+      description: "Added answer metrics JSONL collection"
+    - file: "src/copilot/session_log.py"
       change_type: "created"
-      description: "Added typed event dataclasses"
-    - file: "src/copilot/event_bus.py"
+      description: "Added bounded asynchronous JSONL logging"
+    - file: "src/copilot/performance.py"
       change_type: "created"
-      description: "Added thread-safe synchronous EventBus"
-  M0.4:
-    - file: "src/copilot/logging_utils.py"
+      description: "Added Windows process-priority tuning"
+    - file: "tools/"
       change_type: "created"
-      description: "Added console and rotating file logging"
-    - file: "src/copilot/core.py"
-      change_type: "modified"
-      description: "Integrated configuration, logging, and EventBus startup"
-  M0.5:
+      description: "Added latency report, session export and soak tools"
     - file: "README.md"
       change_type: "modified"
-      description: "Documented setup using the installed Python environment"
-    - file: ".gitignore"
-      change_type: "modified"
-      description: "Excluded environments, secrets, logs, caches, and local data"
-upstream_artifacts_consumed:
-  M0:
-    - artifact: "doc/spec/M0-python-application-skeleton.md"
-      used_for: "M0.1 through M0.5 implementation and acceptance criteria"
-evidence_mapping:
-  M0:
-    - upstream: "doc/spec/M0-python-application-skeleton.md#5.2"
-      output: "src/copilot/config.py"
-      evidence: "14 pytest tests verify valid, invalid, missing, and unknown-key configuration behavior"
-    - upstream: "doc/spec/M0-python-application-skeleton.md#5.3"
-      output: "src/copilot/events.py"
-      evidence: "Dataclass construction tests"
-    - upstream: "doc/spec/M0-python-application-skeleton.md#5.4"
-      output: "src/copilot/event_bus.py"
-      evidence: "Subscribe, unsubscribe, publish, and subscriber-failure tests"
-    - upstream: "doc/spec/M0-python-application-skeleton.md#5.5"
-      output: "src/copilot/logging_utils.py"
-      evidence: "Repeated setup test and startup log-file creation"
+      description: "Reorganized documentation by user task"
+    - file: "doc/testing.md"
+      change_type: "created"
+      description: "Added manual and soak testing guidance"
 traceability:
-  - requirement: "M0.1-M0.5"
-    plan_item: "Increments 0.1 through 0.5"
-    task: "M0"
-    files: ["pyproject.toml", "src/copilot", "config.toml", "tests"]
+  - requirement: "M8.1"
+    plan_item: "Crash diagnostics"
+    task: "M8.1"
+    files: ["src/copilot/diagnostics.py", "src/copilot/core.py"]
+    status: "completed"
+  - requirement: "M8.2"
+    plan_item: "STT hardening"
+    task: "M8.2"
+    files: ["src/copilot/stt/manager.py", "src/copilot/stt/deepgram_backend.py"]
+    status: "completed"
+  - requirement: "M8.3"
+    plan_item: "Audio recovery"
+    task: "M8.3"
+    files: ["src/copilot/audio/resilient.py", "src/copilot/session.py"]
+    status: "completed"
+  - requirement: "M8.4"
+    plan_item: "Latency metrics"
+    task: "M8.4"
+    files: ["src/copilot/events.py", "src/copilot/metrics.py", "tools/latency_report.py"]
+    status: "completed"
+  - requirement: "M8.5"
+    plan_item: "Session log"
+    task: "M8.5"
+    files: ["src/copilot/session_log.py", "tools/export_session.py", "src/copilot/ui/settings_dialog.py"]
+    status: "completed"
+  - requirement: "M8.6"
+    plan_item: "CPU tuning"
+    task: "M8.6"
+    files: ["src/copilot/performance.py", "src/copilot/ui/overlay.py", "tools/soak.py"]
+    status: "completed"
+  - requirement: "M8.7"
+    plan_item: "README and testing"
+    task: "M8.7"
+    files: ["README.md", "doc/testing.md"]
     status: "completed"
 protocol_violation: false
 errors: []
-warnings: []
+warnings:
+  - severity: "MEDIUM"
+    message: "Real 60-minute Windows/Zoom soaks and measured latency targets require hardware and participant consent and could not be run in this environment."
 test_results:
-  M0:
+  M8:
     command: "python -m pytest -q"
-    passed: 15
+    passed: 403
     failed: 0
-    skipped: 0
+    skipped: 1
+    xfailed: 2
     failures: []
