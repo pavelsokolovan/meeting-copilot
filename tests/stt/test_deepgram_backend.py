@@ -106,6 +106,62 @@ async def test_protocol_parameters_auth_and_stop():
 
 
 @pytest.mark.asyncio
+async def test_startup_connection_failure_is_terminal():
+    async def connector(url, **kwargs):
+        raise OSError("network disconnected")
+
+    backend = DeepgramBackend(
+        stt_settings(),
+        "test-key",
+        EventBus(),
+        connector=connector,
+        sleep=lambda _seconds: asyncio.sleep(0),
+    )
+
+    with pytest.raises(STTBackendError, match="Deepgram connection failed"):
+        await backend.start("en")
+
+    assert backend.terminal_reason == "retry_limit"
+    assert backend.terminal_error is not None
+
+
+@pytest.mark.asyncio
+async def test_receiver_exits_when_reconnect_retries_are_exhausted():
+    class ReceiverSpun(BaseException):
+        pass
+
+    class ClosedSocket(FakeSocket):
+        calls = 0
+
+        async def recv(self):
+            self.calls += 1
+            if self.calls > 1:
+                raise ReceiverSpun("Receiver retried a terminally failed socket")
+            raise OSError("Wi-Fi disconnected")
+
+    async def offline_connector(url, **kwargs):
+        raise OSError("Wi-Fi still disconnected")
+
+    socket = ClosedSocket()
+    backend = DeepgramBackend(
+        stt_settings(),
+        "test-key",
+        EventBus(),
+        connector=offline_connector,
+        sleep=lambda _seconds: asyncio.sleep(0),
+    )
+    backend._socket = socket
+    backend._started = True
+
+    try:
+        await backend._receiver()
+        assert socket.calls == 1
+        assert backend.terminal_reason == "retry_limit"
+    finally:
+        await backend.abort()
+
+
+@pytest.mark.asyncio
 async def test_stop_closes_receiver_after_terminal_stream_failure():
     socket = FakeSocket()
     backend = DeepgramBackend(stt_settings(), "test-key", EventBus())

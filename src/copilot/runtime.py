@@ -64,6 +64,7 @@ class CoreRuntime:
             if self._thread is not None and self._thread.is_alive():
                 return True
             self._ready.clear()
+            _logger.info("Core event loop thread starting")
             self._thread = threading.Thread(
                 target=self._run_loop,
                 name="meeting-copilot-core",
@@ -120,9 +121,11 @@ class CoreRuntime:
     async def _start_listening(self) -> None:
         if self._command_lock is None:
             raise RuntimeError("Core runtime is not initialized.")
+        started = time.monotonic()
         async with self._command_lock:
             if self._session is not None and self._session.manager is not None:
                 return
+            _logger.info("Listening start requested")
             self._set_session(None)
             session = self._session_factory(
                 self.config,
@@ -137,9 +140,41 @@ class CoreRuntime:
                     session.start(),
                     timeout=self.start_timeout_s,
                 )
-            except Exception:
+                _logger.info(
+                    "Listening start completed duration_s=%.3f",
+                    time.monotonic() - started,
+                )
+            except asyncio.TimeoutError:
+                _logger.error(
+                    "Listening start timed out duration_s=%.3f phase=%s",
+                    time.monotonic() - started,
+                    getattr(session, "startup_phase", "unknown"),
+                )
                 if self._session is session:
-                    await session.abort()
+                    try:
+                        await asyncio.wait_for(session.abort(), timeout=5.0)
+                    except Exception as cleanup_error:
+                        _logger.error(
+                            "Timed-out startup cleanup failed class=%s",
+                            type(cleanup_error).__name__,
+                        )
+                self._set_session(None)
+                raise
+            except Exception as error:
+                _logger.error(
+                    "Listening start failed duration_s=%.3f phase=%s class=%s",
+                    time.monotonic() - started,
+                    getattr(session, "startup_phase", "unknown"),
+                    type(error).__name__,
+                )
+                if self._session is session:
+                    try:
+                        await asyncio.wait_for(session.abort(), timeout=5.0)
+                    except Exception as cleanup_error:
+                        _logger.error(
+                            "Failed startup cleanup failed class=%s",
+                            type(cleanup_error).__name__,
+                        )
                 self._set_session(None)
                 raise
 

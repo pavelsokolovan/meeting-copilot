@@ -35,6 +35,7 @@ def _qt_message_handler(message_type, context, message) -> None:
 
 def run_overlay(foundation) -> int:
     """Run the overlay event loop using an initialized application foundation."""
+    _logger.info("UI startup phase=create_application")
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(foundation.application_name)
     app.setQuitOnLastWindowClosed(False)
@@ -42,12 +43,14 @@ def run_overlay(foundation) -> int:
     qInstallMessageHandler(_qt_message_handler)
 
     store = UserSettingsStore()
+    _logger.info("UI startup phase=create_runtime")
     runtime = CoreRuntime(
         foundation.config,
         foundation.config_path,
         foundation.event_bus,
     )
     bridge = QtEventBridge(foundation.event_bus, runtime)
+    _logger.info("UI startup phase=load_settings")
     store.load(foundation.event_bus)
     config = store.merged_config(foundation.config, foundation.event_bus)
     runtime.config = config
@@ -59,6 +62,7 @@ def run_overlay(foundation) -> int:
         )
         bridge.close()
         return 2
+    _logger.info("UI startup phase=create_window")
 
     closing = {"value": False}
     tray_ref: dict[str, TrayController] = {}
@@ -244,6 +248,7 @@ def run_overlay(foundation) -> int:
         config.hotkeys,
     )
     hotkeys_ref["hotkeys"] = hotkeys
+    _logger.info("UI startup phase=ready")
     window.show()
     if not getattr(window, "demo_mode", False):
         window.show_notes_card()

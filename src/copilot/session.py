@@ -137,16 +137,32 @@ class ListeningSession:
         self.service: AnswerService | None = None
         self.controlled: ControlledAudioSource | None = None
         self._pump_task: asyncio.Task[None] | None = None
+        self._answer_setup_task: asyncio.Task[None] | None = None
         self._stop_lock = asyncio.Lock()
         self._gate_subscribed = False
         self.miss_recorder: MissRecorder | None = None
         self._session_log: SessionLog | None = None
         self._metrics: MetricsCollector | None = None
         self._session_id: str | None = None
+        self._startup_started_mono = 0.0
+        self.startup_phase = "not_started"
+
+    def _set_startup_phase(self, phase: str) -> None:
+        if not self._startup_started_mono:
+            self._startup_started_mono = time.monotonic()
+        self.startup_phase = phase
+        _logger.info(
+            "Listening startup phase=%s elapsed_s=%.3f",
+            phase,
+            time.monotonic() - self._startup_started_mono,
+        )
 
     async def start(self) -> None:
+        self._startup_started_mono = time.monotonic()
+        self._set_startup_phase("starting")
         self.bus.publish(StatusChanged("session", "starting", ""))
         try:
+            self._set_startup_phase("session_log")
             self._session_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
             self._session_log = SessionLog(
                 allow_text=self.config.privacy.allow_transcript_logging,
@@ -167,8 +183,10 @@ class ListeningSession:
                 default_sessions_directory(),
             )
             self._metrics.start()
+            self._set_startup_phase("prompt")
             prompt = load_prompt(self.config_path, self.config.llm.mode)
             context = ConversationContext(self.config.llm.context_turns)
+            self._set_startup_phase("aggregator")
             self.aggregator = TurnAggregator(
                 self.bus,
                 language=self.config.stt.language,
@@ -177,15 +195,16 @@ class ListeningSession:
                 retain_turns=self.config.detect.retain_turns,
                 context=context,
             )
+            self._set_startup_phase("stt_manager")
             self.manager = self.manager_factory(
                 self.config,
                 self.bus,
                 config_path=self.config_path,
             )
-            self._create_answer_service(context, prompt)
-            _logger.info("Listening startup phase=enumerate_devices")
+            self._set_startup_phase("enumerate_devices")
             devices = await asyncio.to_thread(self.device_enumerator)
             device = resolve_loopback_device(devices, self.config.audio.output_device)
+            self._set_startup_phase("create_audio_source")
             _logger.info(
                 "Listening startup phase=stt_start device=%s",
                 device.name,
@@ -203,7 +222,9 @@ class ListeningSession:
                 source,
                 lambda rms: self.bus.publish(AudioLevel(rms)),
             )
+            self._set_startup_phase("stt_start")
             await self.manager.start(self.config.stt.language)
+            self._set_startup_phase("answer_gate")
             self._subscribe_answer_gate()
             self.aggregator.start()
             self.miss_recorder = MissRecorder(
@@ -215,6 +236,10 @@ class ListeningSession:
             if self.service is not None:
                 self.service.start()
             self._pump_task = asyncio.create_task(self._run_pump())
+            self._answer_setup_task = asyncio.create_task(
+                self._create_answer_service(context, prompt)
+            )
+            self._set_startup_phase("listening")
             self.bus.publish(StatusChanged("session", "listening", ""))
         except asyncio.CancelledError:
             _logger.warning("Listening startup cancelled")
@@ -240,8 +265,10 @@ class ListeningSession:
         except Exception as error:
             message = self._safe_startup_message(error)
             _logger.error(
-                "Listening startup failed class=%s phase=unknown",
+                "Listening startup failed class=%s phase=%s elapsed_s=%.3f",
                 type(error).__name__,
+                self.startup_phase,
+                time.monotonic() - self._startup_started_mono,
             )
             if self._session_log is not None:
                 self._session_log.record(
@@ -261,25 +288,63 @@ class ListeningSession:
             self.bus.publish(StatusChanged("session", "error", message))
             raise RuntimeError(message) from error
 
-    def _create_answer_service(
+    async def _create_answer_service(
         self,
         context: ConversationContext,
         prompt: ModePrompt,
     ) -> None:
-        key = get_anthropic_api_key(self.config_path)
+        self._set_startup_phase("anthropic_key_lookup")
+        key_lookup_started = time.monotonic()
+        try:
+            key = await asyncio.to_thread(
+                get_anthropic_api_key,
+                self.config_path,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            _logger.warning(
+                "Anthropic key lookup failed class=%s",
+                type(error).__name__,
+            )
+            self.bus.publish(
+                StatusChanged("llm", "disabled", "ANTHROPIC_API_KEY lookup failed.")
+            )
+            return
+        _logger.info(
+            "Anthropic key lookup completed duration_s=%.3f configured=%s",
+            time.monotonic() - key_lookup_started,
+            bool(key),
+        )
         if not key:
             self.bus.publish(
                 StatusChanged("llm", "disabled", "ANTHROPIC_API_KEY is not configured.")
             )
             return
         try:
-            client = self.client_factory(key)
+            self._set_startup_phase("anthropic_client_create")
+            client = await asyncio.to_thread(self.client_factory, key)
+        except asyncio.CancelledError:
+            raise
         except ImportError:
             self.bus.publish(
                 StatusChanged(
                     "llm",
                     "disabled",
                     'Anthropic SDK is missing; install with: python -m pip install -e ".[llm]".',
+                )
+            )
+            return
+        except Exception as error:
+            _logger.warning(
+                "Anthropic client setup failed class=%s",
+                type(error).__name__,
+            )
+            self.bus.publish(
+                StatusChanged(
+                    "llm",
+                    "disabled",
+                    "Anthropic client setup failed.",
                 )
             )
             return
@@ -292,6 +357,7 @@ class ListeningSession:
             settings=self.config.llm,
             auto_answer=self.config.detect.auto_answer,
         )
+        self.service.start()
 
     def _subscribe_answer_gate(self) -> None:
         if self.aggregator is None or self._gate_subscribed:
@@ -372,6 +438,13 @@ class ListeningSession:
         await self._cleanup(abort=True)
 
     async def _cleanup(self, *, abort: bool) -> None:
+        answer_setup_task = self._answer_setup_task
+        if answer_setup_task is not None:
+            self._answer_setup_task = None
+            if answer_setup_task is not asyncio.current_task():
+                if not answer_setup_task.done():
+                    answer_setup_task.cancel()
+                await asyncio.gather(answer_setup_task, return_exceptions=True)
         if self._session_log is not None:
             self._session_log.record(
                 "session_end",

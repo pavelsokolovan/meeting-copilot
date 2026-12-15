@@ -1,4 +1,6 @@
 import os
+from concurrent.futures import Future
+from threading import Thread, get_ident
 from unittest.mock import Mock
 
 import pytest
@@ -106,6 +108,32 @@ class FakeStore:
 
     def save_layout(self, layout):
         self.layout = dict(layout)
+
+
+@pytest.mark.parametrize("state", ["starting", "listening"])
+def test_restart_timer_stops_only_on_ui_status_delivery(window, state):
+    app, bus, runtime, widget = window
+    future = Future()
+    runtime.restart = lambda **kwargs: future
+    runtime.restart_listening = lambda: future
+    widget.view_model.state.session_state = state
+    stopped_on = []
+    timer = Mock()
+    timer.stop.side_effect = lambda: stopped_on.append(get_ident())
+    widget._start_timeout_timer = timer
+    widget._restart_listening()
+
+    def finish_restart():
+        future.set_result(None)
+        bus.publish(StatusChanged("session", "listening", ""))
+
+    worker = Thread(target=finish_restart)
+    worker.start()
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+    assert stopped_on == []
+    app.processEvents()
+    assert stopped_on == [get_ident()]
 
 
 @pytest.fixture

@@ -1,11 +1,13 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from copilot.event_bus import EventBus
-from copilot.events import ErrorEvent, StatusChanged
+from copilot.events import ErrorEvent, StatusChanged, TranscriptFinal
 from copilot.stt.base import STTBackendError
+from copilot.stt.deepgram_backend import DeepgramBackend
 from copilot.stt.manager import STTManager, STTManagerError
 from copilot.stt.usage import DeepgramUsageStore, UsageLedgerError
 
@@ -159,6 +161,24 @@ async def test_auto_selects_local_when_cloud_is_not_usable(
 
 
 @pytest.mark.asyncio
+async def test_auto_initial_local_start_starts_cloud_recovery(tmp_path):
+    manager, _ = make_manager(
+        tmp_path,
+        mode="auto",
+        api_key=None,
+        cloud=True,
+    )
+
+    await manager.start("en")
+
+    assert manager.active_backend == "local"
+    assert manager._cloud_recovery_task is not None
+    assert not manager._cloud_recovery_task.done()
+    await manager.stop()
+    assert manager._cloud_recovery_task is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("backend_name", ["local", "deepgram"])
 async def test_start_publishes_ready_after_active_backend_is_set(
     tmp_path,
@@ -234,6 +254,235 @@ async def test_auto_startup_failure_cleans_cloud_then_starts_local(tmp_path):
         for event in statuses
     )
     await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_auto_recovers_to_deepgram_when_connectivity_returns(tmp_path):
+    local_backend = FakeBackend("local")
+    cloud_backend = FakeBackend("deepgram")
+    backends = {"deepgram": cloud_backend, "local": local_backend}
+    manager, _ = make_manager(
+        tmp_path,
+        mode="auto",
+        factory=backends.__getitem__,
+    )
+
+    await manager.start("en")
+    assert manager.active_backend == "deepgram"
+
+    await manager._fallback_to_local(
+        "Deepgram connection failed",
+        graceful=False,
+    )
+    assert manager.active_backend == "local"
+
+    assert await manager._recover_cloud_once()
+    assert manager.active_backend == "deepgram"
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["ready", "failed", "cancelled"])
+async def test_cloud_probe_keeps_local_audio_running_and_cleans_up(tmp_path, outcome):
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+    local = FakeBackend("local")
+    initial_cloud = FakeBackend("deepgram", fail_push=True)
+
+    class Probe(FakeBackend):
+        async def start(self, language):
+            entered.set()
+            await super().start(language)
+
+    candidate = Probe(
+        "deepgram",
+        start_gate=gate,
+        start_error=STTBackendError("still offline") if outcome == "failed" else None,
+    )
+    clouds = iter([initial_cloud, candidate])
+    manager, _ = make_manager(
+        tmp_path,
+        factory=lambda name: next(clouds) if name == "deepgram" else local,
+    )
+    await manager.start("en")
+    await manager.push(FRAME)
+    task = asyncio.create_task(manager._recover_cloud_once())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        await asyncio.wait_for(manager.push(FRAME), timeout=0.1)
+        assert local.frames == [FRAME, FRAME]
+        assert not local.stopped
+        assert not local.aborted
+        if outcome == "cancelled":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            gate.set()
+            assert await task is (outcome == "ready")
+        assert manager.active_backend == ("deepgram" if outcome == "ready" else "local")
+        assert candidate.aborted is (outcome != "ready")
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await manager.abort()
+
+
+@pytest.mark.asyncio
+async def test_recovered_cloud_receives_audio_while_local_finishes_transcription(tmp_path):
+    finishing = asyncio.Event()
+    finish = asyncio.Event()
+
+    class Local(FakeBackend):
+        async def stop(self):
+            finishing.set()
+            await finish.wait()
+            await super().stop()
+
+    local = Local("local")
+    clouds = iter([FakeBackend("deepgram", fail_push=True), FakeBackend("deepgram")])
+    manager, created = make_manager(
+        tmp_path,
+        factory=lambda name: next(clouds) if name == "deepgram" else local,
+    )
+    await manager.start("en")
+    await manager.push(FRAME)
+    task = asyncio.create_task(manager._recover_cloud_once())
+    try:
+        await asyncio.wait_for(finishing.wait(), timeout=1)
+        assert manager.active_backend == "deepgram"
+        await asyncio.wait_for(manager.push(FRAME), timeout=0.1)
+        assert created[-1].frames == [FRAME]
+        finish.set()
+        assert await task
+    finally:
+        finish.set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await manager.abort()
+
+
+@pytest.mark.asyncio
+async def test_real_cloud_disconnect_falls_back_and_scheduled_recovery_transcribes(tmp_path):
+    class Socket:
+        def __init__(self):
+            self.messages = asyncio.Queue()
+            self.sent = []
+            self.closed = False
+
+        async def recv(self):
+            item = await self.messages.get()
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        async def send(self, item):
+            self.sent.append(item)
+
+        async def close(self):
+            self.closed = True
+
+    online = True
+    sockets = []
+    clouds = []
+    bus = EventBus()
+    offline_probe = asyncio.Event()
+    recovered = asyncio.Event()
+    transcript_ready = asyncio.Event()
+    finals = []
+
+    def on_final(event):
+        finals.append(event.text)
+        transcript_ready.set()
+
+    bus.subscribe(TranscriptFinal, on_final)
+    bus.subscribe(
+        StatusChanged,
+        lambda event: recovered.set() if "cloud recovered" in event.detail else None,
+    )
+
+    class Local(FakeBackend):
+        async def push(self, frame):
+            await super().push(frame)
+            bus.publish(TranscriptFinal("offline transcript", "en", 0, 1))
+
+    local = Local("local")
+
+    async def connector(url, **kwargs):
+        if not online:
+            if len(clouds) > 1:
+                offline_probe.set()
+            raise OSError("Wi-Fi disconnected")
+        socket = Socket()
+        sockets.append(socket)
+        return socket
+
+    def factory(name):
+        if name == "local":
+            return local
+        backend = DeepgramBackend(
+            make_settings(), "test-key", bus,
+            connector=connector,
+            sleep=lambda _seconds: asyncio.sleep(0),
+        )
+        clouds.append(backend)
+        return backend
+
+    manager = STTManager(
+        make_settings(), bus, backend_factory=factory,
+        usage_store=DeepgramUsageStore(tmp_path / "usage.json"),
+        key_lookup=lambda: "test-key",
+        cloud_available=lambda: True,
+    )
+    manager._cloud_recovery_interval_s = 0.01
+    await manager.start("en")
+    try:
+        online = False
+        await sockets[0].messages.put(OSError("connection lost"))
+        await asyncio.wait_for(asyncio.shield(clouds[0]._receiver_task), timeout=1)
+        assert clouds[0].terminal_reason == "retry_limit"
+        await asyncio.wait_for(manager.push(FRAME), timeout=1)
+        assert manager.active_backend == "local"
+        assert sockets[0].closed
+        assert finals == ["offline transcript"]
+
+        await asyncio.wait_for(offline_probe.wait(), timeout=1)
+        await asyncio.wait_for(manager.push(FRAME), timeout=0.1)
+        assert local.frames == [FRAME, FRAME]
+        assert not local.stopped
+        online = True
+        await asyncio.wait_for(recovered.wait(), timeout=1)
+        assert manager.active_backend == "deepgram"
+        assert local.stopped
+        await manager.push(FRAME)
+        transcript_ready.clear()
+        await sockets[-1].messages.put(json.dumps({
+            "type": "Results", "start": 0, "duration": 1,
+            "is_final": True, "speech_final": True,
+            "channel": {"alternatives": [{"transcript": "cloud transcript"}]},
+        }))
+        await asyncio.wait_for(transcript_ready.wait(), timeout=1)
+        assert finals == ["offline transcript", "offline transcript", "cloud transcript"]
+    finally:
+        await manager.abort()
+    assert all(socket.closed for socket in sockets)
+    assert manager._cloud_recovery_task is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("already_local", [False, True])
+async def test_manual_local_selection_disables_cloud_recovery(tmp_path, already_local):
+    manager, created = make_manager(tmp_path)
+    await manager.start("en")
+    if already_local:
+        created[0].fail_push = True
+        await manager.push(FRAME)
+    await manager.switch_backend("local")
+    assert not await manager._recover_cloud_once()
+    assert [backend.name for backend in created] == ["deepgram", "local"]
+    await manager.abort()
 
 
 @pytest.mark.asyncio

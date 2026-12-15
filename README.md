@@ -82,7 +82,12 @@ The app retains the most recent configured number of session logs.
 - **Device change:** loopback capture automatically retries reconnection and
   reopens the configured default or named device.
 - **Cloud fallback:** set `stt.backend = "local"` for offline operation or leave
-  `auto` to fall back to local Whisper.
+  `auto` to fall back to local Whisper after Deepgram exhausts reconnect retries.
+  Download the configured Whisper model before going offline with
+  `python tools/download_model.py --model small`. In `auto` mode the app probes
+  Deepgram every 30 seconds while Whisper continues transcribing, switching back
+  only after a successful connection and if the usage budget permits. Manually
+  selecting local STT disables automatic cloud recovery for that session.
 - **Slow answers:** review latency reports and stage timings.
 - **Hotkey conflict:** disable or change the conflicting combination in Settings.
 - **Listening startup hangs:** use **Cancel start** in the footer or

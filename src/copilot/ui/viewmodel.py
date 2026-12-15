@@ -231,6 +231,7 @@ class ViewState:
     last_question: bool = False
     _low_level_since: float | None = field(default=None, repr=False)
     _transient_until: float | None = field(default=None, repr=False)
+    _error_component: str | None = field(default=None, repr=False)
 
 
 class OverlayViewModel:
@@ -266,6 +267,7 @@ class OverlayViewModel:
                 "not_running": "Start listening before asking.",
             }[event.reason]
             state.error = state.manual_notice
+            state._error_component = "manual"
             state._transient_until = current_time + 2.0
         elif isinstance(event, StatusChanged):
             if event.component == "session":
@@ -307,12 +309,24 @@ class OverlayViewModel:
                     state.backend = active_backend or state.backend
                 elif event.state == "ready":
                     state.backend = active_backend or state.backend
+                    if state._error_component == "stt":
+                        state.error = ""
+                        state.error_persistent = False
+                        state._error_component = None
+                        state._transient_until = None
                     if (
                         state.backend == "local"
                         and self.configured_backend != "local"
                     ):
                         state.banner = "Using local STT — higher latency"
                         state.banner_tooltip = event.detail
+                    elif state.banner == "Using local STT — higher latency":
+                        state.banner = ""
+                        state.banner_tooltip = ""
+                    if state.session_state == "paused":
+                        state.status_text = "Paused"
+                    elif state.session_state == "listening":
+                        state.status_text = "Listening"
                 elif event.state == "failed":
                     state.status_text = "STT unavailable"
             elif event.component == "llm" and event.state == "disabled":
@@ -425,11 +439,12 @@ class OverlayViewModel:
             if event.recoverable and state.error_persistent:
                 return state
             state.error = event.message
+            state._error_component = event.component
             state.error_persistent = not event.recoverable
             state._transient_until = (
                 current_time + 8.0 if event.recoverable else None
             )
-            if not event.recoverable:
+            if not event.recoverable and event.component != "stt":
                 state.session_state = "error"
                 state.status_text = "Error"
         return state

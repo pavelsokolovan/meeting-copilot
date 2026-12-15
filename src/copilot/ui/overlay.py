@@ -749,34 +749,8 @@ class OverlayWindow(QMainWindow):
     def request_start(self) -> None:
         if not self.finish_notes_card():
             return
-        future = self.runtime.start_listening()
+        self.runtime.start_listening()
         self._start_timeout_timer.start()
-
-        def completed(result) -> None:
-            self._start_timeout_timer.stop()
-            try:
-                result.result()
-            except TimeoutError:
-                self.runtime.event_bus.publish(
-                    ErrorEvent(
-                        "session",
-                        "Listening startup timed out. The start was cancelled; retry or change the audio/STT settings.",
-                        True,
-                    )
-                )
-                self.runtime.event_bus.publish(
-                    StatusChanged("session", "error", "Listening startup timed out")
-                )
-            except Exception as error:
-                self.runtime.event_bus.publish(
-                    ErrorEvent(
-                        "session",
-                        f"Listening could not be started ({type(error).__name__}).",
-                        False,
-                    )
-                )
-
-        future.add_done_callback(completed)
 
     def _cancel_stuck_start(self) -> None:
         self.runtime.event_bus.publish(
@@ -953,13 +927,10 @@ class OverlayWindow(QMainWindow):
 
     def _restart_listening(self) -> None:
         if self.view_model.state.session_state in {"starting", "stopping"}:
-            future = self.runtime.restart_listening()
+            self.runtime.restart_listening()
         else:
-            future = self.runtime.restart(config=self.config)
+            self.runtime.restart(config=self.config)
         self._start_timeout_timer.start()
-        future.add_done_callback(
-            lambda result: self._start_timeout_timer.stop()
-        )
 
     def _settings_saved(self, config) -> None:
         previous = self.config
@@ -1110,6 +1081,11 @@ class OverlayWindow(QMainWindow):
         if event.component == "session" and event.state == "starting":
             self._session_clock_start = datetime.now().astimezone()
             self.heard.set_clock_start(self._session_clock_start)
+        if (
+            event.component == "session"
+            and event.state in {"listening", "idle", "error"}
+        ):
+            self._start_timeout_timer.stop()
         self.view_model.apply(event, active_backend=backend)
         self._render()
 

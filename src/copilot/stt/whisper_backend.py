@@ -88,9 +88,20 @@ class WhisperBackend:
         )
         loop = asyncio.get_running_loop()
         try:
+            model_load_started = time.monotonic()
+            _logger.info(
+                "Whisper model load started model=%s compute_type=%s",
+                self.model_name,
+                self.compute_type,
+            )
             self._model = await loop.run_in_executor(
                 self._executor,
                 self._load_model,
+            )
+            _logger.info(
+                "Whisper model load completed model=%s duration_s=%.3f",
+                self.model_name,
+                time.monotonic() - model_load_started,
             )
             classifier = self._classifier or WebRtcSpeechClassifier()
             self._segmenter = VADSegmenter(
@@ -100,6 +111,12 @@ class WhisperBackend:
                 clock=self._clock,
             )
         except Exception as exc:
+            _logger.error(
+                "Whisper model load failed model=%s duration_s=%.3f class=%s",
+                self.model_name,
+                time.monotonic() - model_load_started,
+                type(exc).__name__,
+            )
             self._model = None
             self._executor.shutdown(wait=True, cancel_futures=True)
             self._executor = None

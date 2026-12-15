@@ -21,6 +21,8 @@ _OVERRIDE_FIELDS = {
     "detect": {"auto_answer"},
     "llm": {"model", "mode"},
     "ui": {"font_size", "opacity"},
+    "privacy": {"allow_transcript_logging"},
+    "performance": {"process_priority"},
 }
 _GEOMETRY_FIELDS = {"x", "y", "width", "height"}
 _LAYOUT_FIELDS = {"answer_height"}

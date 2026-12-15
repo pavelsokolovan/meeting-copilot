@@ -416,26 +416,31 @@ class DeepgramBackend:
                 raise
             except Exception as exc:
                 if attempt >= 3:
-                    await self._terminal_async(
+                    error = await self._terminal_async(
                         "Deepgram connection failed after retries",
                         "retry_limit",
                     )
-                    return
+                    raise error
                 await self._sleep_for(backoffs[attempt])
 
     def _terminal(self, message: str, detail: str) -> STTBackendError:
         error = STTBackendError(message)
         self._terminal_error = error
         self._terminal_reason = detail
+        _logger.warning("Deepgram stream failed reason=%s: %s", detail, message)
         self.event_bus.publish(ErrorEvent("stt", message, False))
         self.event_bus.publish(StatusChanged("stt", "failed", detail))
         return error
 
-    async def _terminal_async(self, message: str, detail: str) -> None:
-        self._terminal(message, detail)
+    async def _terminal_async(
+        self,
+        message: str,
+        detail: str,
+    ) -> STTBackendError:
+        return self._terminal(message, detail)
 
     async def _sender(self) -> None:
-        while not self._stopping:
+        while not self._stopping and self._terminal_error is None:
             await asyncio.sleep(0.02)
             if self._socket is None or self._terminal_error is not None:
                 continue
@@ -494,7 +499,7 @@ class DeepgramBackend:
                 break
 
     async def _receiver(self) -> None:
-        while not self._aborted:
+        while not self._aborted and self._terminal_error is None:
             if self._socket is None:
                 await self._sleep_for(0.02)
                 continue

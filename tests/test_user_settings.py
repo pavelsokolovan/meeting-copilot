@@ -33,6 +33,28 @@ def test_settings_store_persists_only_geometry_and_whitelisted_overrides(
     assert "key" not in path.read_text(encoding="utf-8").lower()
 
 
+def test_settings_dialog_sections_can_be_persisted(tmp_path):
+    path = tmp_path / "ui-settings.json"
+    store = UserSettingsStore(path)
+
+    store.save_overrides(
+        {
+            "ui": {"font_size": 12, "opacity": 0.9},
+            "privacy": {"allow_transcript_logging": False},
+            "performance": {"process_priority": "below_normal"},
+        }
+    )
+
+    loaded = UserSettingsStore(path)
+    loaded.load()
+    config = loaded.merged_config(load_config())
+
+    assert config.ui.font_size == 12
+    assert config.ui.opacity == 0.9
+    assert config.privacy.allow_transcript_logging is False
+    assert config.performance.process_priority == "below_normal"
+
+
 def test_corrupt_settings_are_renamed_and_defaults_are_used(tmp_path):
     path = tmp_path / "ui-settings.json"
     path.write_text("{", encoding="utf-8")

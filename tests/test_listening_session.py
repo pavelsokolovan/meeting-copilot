@@ -56,6 +56,42 @@ class FakeManager:
         self.aborted = True
 
 
+@pytest.mark.asyncio
+async def test_answer_service_setup_starts_and_publishes_ready(monkeypatch):
+    bus = EventBus()
+    statuses = []
+    bus.subscribe(StatusChanged, statuses.append)
+    monkeypatch.setattr(
+        "copilot.session.get_anthropic_api_key",
+        lambda _path: "test-key",
+    )
+
+    class FakeClient:
+        async def close(self):
+            return None
+
+    session = ListeningSession(
+        load_config(),
+        "config.toml",
+        bus,
+        SessionContext(),
+        client_factory=lambda _key: FakeClient(),
+    )
+    from copilot.llm.context import ConversationContext
+    from copilot.llm.prompts import ModePrompt
+
+    context = ConversationContext(2)
+    prompt = ModePrompt("meeting_copilot", "Answer briefly.")
+    await session._create_answer_service(context, prompt)
+
+    assert session.service is not None
+    assert any(
+        event.component == "llm" and event.state == "ready"
+        for event in statuses
+    )
+    await session.service.close()
+
+
 def test_clear_session_resets_runtime_owned_context_and_pending_data():
     context = SessionContext()
     context.add_text("Session note")
@@ -99,6 +135,7 @@ async def test_listening_session_starts_pauses_resumes_and_stops(monkeypatch):
     )
 
     await session.start()
+    assert session.startup_phase == "listening"
     assert await asyncio.to_thread(source.started.wait, 1)
     assert [event.state for event in statuses if event.component == "session"] == [
         "starting",

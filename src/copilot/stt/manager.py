@@ -75,6 +75,9 @@ class STTManager:
         self._last_start_failure_reason: str | None = None
         self._usage_last_saved_mono = 0.0
         self._usage_save_failures = 0
+        self._cloud_recovery_task: asyncio.Task[None] | None = None
+        self._cloud_recovery_interval_s = 30.0
+        self._cloud_recovery_allowed = True
 
     @property
     def active_backend(self) -> str | None:
@@ -126,7 +129,14 @@ class STTManager:
         if mode == "local":
             return "local", "configured local backend"
 
+        key_lookup_started = time.monotonic()
+        _logger.info("Deepgram API key lookup started")
         api_key = self._get_api_key()
+        _logger.info(
+            "Deepgram API key lookup completed duration_s=%.3f configured=%s",
+            time.monotonic() - key_lookup_started,
+            bool(api_key),
+        )
         cloud_available = self._cloud_available()
         if mode == "deepgram":
             missing = []
@@ -177,6 +187,7 @@ class STTManager:
             self._terminal_error = None
             self._last_start_failure_reason = None
             self._manual_budget_override = False
+            self._cloud_recovery_allowed = True
             self._usage_loaded = False
             self._last_backend_seconds = 0.0
             try:
@@ -196,6 +207,7 @@ class STTManager:
                         f"backend=local; reason={reason}",
                     )
                 )
+                self._ensure_cloud_recovery()
                 return
 
             try:
@@ -231,6 +243,7 @@ class STTManager:
                         "backend=local; reason=Deepgram startup failed",
                     )
                 )
+                self._ensure_cloud_recovery()
                 return
             self._started = True
             self.event_bus.publish(
@@ -490,6 +503,104 @@ class STTManager:
             )
         )
         self._terminal_error = None
+        self._ensure_cloud_recovery()
+
+    def _ensure_cloud_recovery(self) -> None:
+        if self.settings.backend != "auto":
+            return
+        task = self._cloud_recovery_task
+        if task is not None and not task.done():
+            return
+        self._cloud_recovery_task = asyncio.create_task(
+            self._recover_cloud_loop()
+        )
+
+    async def _recover_cloud_loop(self) -> None:
+        try:
+            while self._started and self.active_backend == "local":
+                await asyncio.sleep(self._cloud_recovery_interval_s)
+                if not self._started or self.active_backend != "local":
+                    return
+                recovered = await self._recover_cloud_once()
+                _logger.info(
+                    "Deepgram cloud recovery attempt completed recovered=%s",
+                    recovered,
+                )
+        except asyncio.CancelledError:
+            raise
+        except STTBackendError as exc:
+            _logger.exception("Automatic STT recovery failed")
+            self.event_bus.publish(ErrorEvent("stt", str(exc), True))
+
+    async def _recover_cloud_once(self) -> bool:
+        old_backend = self._active
+        if (
+            self.settings.backend != "auto"
+            or not self._cloud_recovery_allowed
+            or not self._started
+            or old_backend is None
+            or old_backend.name != "local"
+        ):
+            return False
+        api_key = await asyncio.to_thread(self._get_api_key)
+        if not api_key or not self._cloud_available():
+            return False
+        try:
+            usage = self._load_usage()
+        except UsageLedgerError as exc:
+            _logger.warning("Cloud recovery disabled: %s", exc)
+            return False
+        if usage >= self._budget_seconds():
+            return False
+        language = self._language
+        if language is None:
+            raise STTManagerError("Cloud recovery requires a started STT manager.")
+
+        candidate = self._backend_factory("deepgram")
+        provider_bus = getattr(candidate, "event_bus", None)
+        if isinstance(provider_bus, EventBus):
+            # Probes must not publish failures for the healthy local stream.
+            setattr(candidate, "event_bus", EventBus())
+        adopted = False
+        try:
+            try:
+                await candidate.start(language)
+            except STTBackendError as exc:
+                _logger.warning(
+                    "Deepgram recovery probe failed; Whisper remains active: %s",
+                    exc,
+                )
+                return False
+            async with self._lock:
+                if (
+                    not self._started
+                    or self._active is not old_backend
+                    or not self._cloud_recovery_allowed
+                    or self._total_streamed_seconds >= self._budget_seconds()
+                    or self._terminal_error_for(candidate) is not None
+                ):
+                    return False
+                if isinstance(provider_bus, EventBus):
+                    setattr(candidate, "event_bus", provider_bus)
+                self._active = candidate
+                self._last_backend_seconds = 0.0
+                self._terminal_error = None
+                self._manual_budget_override = False
+                adopted = True
+                self.event_bus.publish(
+                    StatusChanged(
+                        "stt", "ready", "backend=deepgram; reason=cloud recovered"
+                    )
+                )
+            try:
+                await self._stop_provider(old_backend, graceful=True)
+            except asyncio.CancelledError:
+                await self._stop_provider(old_backend, graceful=False)
+                raise
+            return True
+        finally:
+            if not adopted:
+                await self._stop_provider(candidate, graceful=False)
 
     async def _stop_provider(self, backend: STTBackend, *, graceful: bool) -> None:
         if backend.name == "deepgram":
@@ -522,6 +633,7 @@ class STTManager:
             if not self._started or old_backend is None:
                 raise STTManagerError("STT manager is not active.")
             if old_backend.name == target:
+                self._cloud_recovery_allowed = target != "local"
                 return
 
             if target == "deepgram":
@@ -643,11 +755,21 @@ class STTManager:
                 ) from None
 
             self._terminal_error = None
+            self._cloud_recovery_allowed = target != "local"
             self.event_bus.publish(
                 StatusChanged("stt", "ready", f"backend={target}; reason=manual switch")
             )
 
+    async def _cancel_cloud_recovery(self) -> None:
+        task = self._cloud_recovery_task
+        self._cloud_recovery_task = None
+        if task is None or task.done():
+            return
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
     async def stop(self) -> None:
+        await self._cancel_cloud_recovery()
         async with self._lock:
             backend = self._active
             if backend is None:
@@ -673,6 +795,7 @@ class STTManager:
                     self._manual_budget_override = False
 
     async def abort(self) -> None:
+        await self._cancel_cloud_recovery()
         async with self._lock:
             backend = self._active
             if backend is None:

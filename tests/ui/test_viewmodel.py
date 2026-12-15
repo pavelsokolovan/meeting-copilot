@@ -1,3 +1,5 @@
+import pytest
+
 from copilot.events import (
     AnswerDelta,
     AnswerDone,
@@ -54,6 +56,62 @@ def test_session_start_clears_old_content_and_no_audio_warning_uses_20_seconds()
 
     assert model.state.heard == []
     assert model.state.no_audio_warning
+
+
+def test_stt_failure_is_visible_until_a_provider_is_ready():
+    model = OverlayViewModel()
+    model.apply(StatusChanged("session", "listening", ""), now=0)
+    model.apply(StatusChanged("stt", "failed", "network error"), now=0)
+
+    assert model.state.status_text == "STT unavailable"
+    assert model.state.session_state == "listening"
+
+
+@pytest.mark.parametrize(
+    ("session_state", "status_text"),
+    [("listening", "Listening"), ("paused", "Paused")],
+)
+def test_provider_failure_and_fallback_do_not_end_the_listening_session(
+    session_state, status_text,
+):
+    model = OverlayViewModel()
+    model.apply(StatusChanged("session", session_state, ""))
+    model.apply(ErrorEvent("stt", "Deepgram connection failed after retries", False))
+    model.apply(StatusChanged("stt", "failed", "retry_limit"))
+    model.apply(StatusChanged("stt", "switching", "from=deepgram; to=local"))
+    model.apply(
+        StatusChanged("stt", "ready", "backend=local; reason=network failure"),
+        active_backend="local",
+    )
+
+    assert model.state.session_state == session_state
+    assert model.state.status_text == status_text
+    assert model.state.error == ""
+    assert not model.state.error_persistent
+    assert model.state.banner
+
+    model.apply(
+        StatusChanged("stt", "ready", "backend=deepgram; reason=cloud recovered"),
+        active_backend="deepgram",
+    )
+    assert model.state.status_text == status_text
+    assert model.state.backend == "deepgram"
+    assert model.state.banner == ""
+
+
+def test_stt_ready_restores_listening_status_after_provider_failure():
+    model = OverlayViewModel()
+    model.apply(StatusChanged("session", "listening", ""), now=0)
+    model.apply(StatusChanged("stt", "failed", "network error"), now=0)
+    assert model.state.status_text == "STT unavailable"
+
+    model.apply(
+        StatusChanged("stt", "ready", "backend=deepgram"),
+        now=0,
+        active_backend="deepgram",
+    )
+    assert model.state.status_text == "Listening"
+    assert model.state.backend == "deepgram"
 
 
 def test_session_clear_removes_transcript_answer_and_selection():
