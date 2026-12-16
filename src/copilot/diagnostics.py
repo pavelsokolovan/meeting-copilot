@@ -37,9 +37,9 @@ class Diagnostics:
         try:
             import asyncio
 
-            loop = asyncio.get_event_loop_policy().get_event_loop()
+            loop = asyncio.get_running_loop()
             loop.set_exception_handler(self._async_exception_handler)
-        except Exception:
+        except RuntimeError:
             pass
         self._installed = True
 

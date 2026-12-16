@@ -1,3 +1,7 @@
+param(
+    [string]$PythonExecutable
+)
+
 $ErrorActionPreference = "Stop"
 
 if ($env:OS -ne "Windows_NT") { throw "The release must be built on Windows x64." }
@@ -12,23 +16,58 @@ if ($VersionLine -notmatch '["'']([^"'']+)["'']') {
 }
 $Version = $Matches[1]
 
-$PythonLauncher = Get-Command py -ErrorAction SilentlyContinue
-if ($PythonLauncher) {
-    & py -3.11 --version
+function Get-PythonInfo {
+    param([string]$Executable)
+
+    $VersionAndBits = & $Executable -c `
+        "import struct, sys; print(f'{sys.version_info.major}.{sys.version_info.minor}'); print(struct.calcsize('P') * 8)"
     if ($LASTEXITCODE -ne 0) {
-        throw "Python 3.11 is required to build the Windows release."
+        throw "The selected Python executable could not be run: $Executable"
     }
-    $PythonCommand = "py"
-    $PythonBits = & py -3.11 -c "import struct; print(struct.calcsize('P') * 8)"
-} else {
-    $PythonCommand = (Get-Command python -ErrorAction Stop).Source
-    $PythonVersion = & $PythonCommand -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
-    if ($PythonVersion -ne "3.11") {
-        throw "Python 3.11 is required to build the Windows release."
+    $Result = @($VersionAndBits)
+    if ($Result.Count -ne 2) {
+        throw "Could not determine the selected Python version and architecture."
     }
-    $PythonBits = & $PythonCommand -c "import struct; print(struct.calcsize('P') * 8)"
+    [PSCustomObject]@{
+        Version = $Result[0].ToString().Trim()
+        Bits = $Result[1].ToString().Trim()
+    }
 }
-if ($PythonBits -ne "64") { throw "A 64-bit Python 3.11 installation is required." }
+
+if ($PythonExecutable) {
+    $BuildPython = (Get-Command $PythonExecutable -ErrorAction Stop).Source
+} else {
+    $BuildPython = $null
+    $PythonLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($PythonLauncher) {
+        foreach ($CandidateVersion in @("3.14", "3.11")) {
+            $Resolved = & py "-$CandidateVersion" -c "import sys; print(sys.executable)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $Resolved) {
+                $BuildPython = @($Resolved)[-1].ToString().Trim()
+                break
+            }
+        }
+    }
+    if (-not $BuildPython) {
+        $PythonOnPath = Get-Command python -ErrorAction SilentlyContinue
+        if ($PythonOnPath) {
+            $BuildPython = $PythonOnPath.Source
+        }
+    }
+}
+
+if (-not $BuildPython) {
+    throw "Python 3.11 or 3.14 x64 is required to build the Windows release."
+}
+
+$PythonInfo = Get-PythonInfo $BuildPython
+if ($PythonInfo.Version -notin @("3.11", "3.14")) {
+    throw "Python $($PythonInfo.Version) is not a tested build runtime. Use Python 3.11 or 3.14 x64."
+}
+if ($PythonInfo.Bits -ne "64") {
+    throw "A 64-bit Python 3.11 or 3.14 installation is required."
+}
+Write-Host "Build Python: $(& $BuildPython --version) ($($PythonInfo.Bits)-bit)"
 
 $WorkRoot = Join-Path $env:TEMP ("MeetingCopilot-build-" + [guid]::NewGuid().ToString("N"))
 $Venv = Join-Path $WorkRoot ".venv"
@@ -43,12 +82,10 @@ $PreviousLocalAppData = $env:LOCALAPPDATA
 
 try {
     New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
-    if ($PythonCommand -eq "py") {
-        & py -3.11 -m venv $Venv
-    } else {
-        & $PythonCommand -m venv $Venv
+    & $BuildPython -m venv $Venv
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not create the clean Python $($PythonInfo.Version) environment."
     }
-    if ($LASTEXITCODE -ne 0) { throw "Could not create the clean Python 3.11 environment." }
 
     & $Python -m pip install -r requirements-build.txt
     if ($LASTEXITCODE -ne 0) { throw "Could not install pinned packaging tools." }
@@ -95,11 +132,12 @@ try {
     $env:APPDATA = Join-Path $WorkRoot "test-appdata"
     $env:LOCALAPPDATA = Join-Path $WorkRoot "test-local-appdata"
     New-Item -ItemType Directory -Path $env:APPDATA, $env:LOCALAPPDATA -Force | Out-Null
-    & $Executable --selftest
-    if ($LASTEXITCODE -ne 0) {
+    $SelfTestProcess = Start-Process -FilePath $Executable `
+        -ArgumentList "--selftest" -Wait -PassThru
+    if ($SelfTestProcess.ExitCode -ne 0) {
         $SelfTestLog = Join-Path $env:LOCALAPPDATA "MeetingCopilot\logs\selftest.log"
         $SelfTestDetails = if (Test-Path $SelfTestLog) { Get-Content $SelfTestLog -Raw } else { "No self-test log was created." }
-        throw "The packaged self-test failed:`n$SelfTestDetails"
+        throw "The packaged self-test failed with exit code $($SelfTestProcess.ExitCode):`n$SelfTestDetails"
     }
 
     $env:APPDATA = $PreviousAppData

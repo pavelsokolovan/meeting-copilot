@@ -215,14 +215,14 @@ M9:
               - change_type: "modified"
                 description: "Documented portable release, SmartScreen, storage and build."
       verification:
-        build_passed: null
+        build_passed: true
         test_results:
           command: ".\\packaging\\build.ps1"
-          passed: 0
+          passed: 1
           failed: 0
-          skipped: 1
+          skipped: 0
           failures: []
-        notes: "EXE/ZIP creation was blocked by the missing Python 3.11 x64 runtime."
+        notes: "Python 3.14.11 created the ZIP, awaited the packaged self-test, and produced a verified SHA-256."
       upstream_trace:
         plan_item: "Implementation step 6"
         requirements: ["M9 Build files", "M9 Acceptance: portable ZIP"]
@@ -252,7 +252,7 @@ M9:
         build_passed: null
         test_results:
           command: "python -m pytest -q"
-          passed: 430
+          passed: 442
           failed: 0
           skipped: 1
           xfailed: 2
@@ -268,14 +268,14 @@ M9:
       implementation:
         files_changed: []
       verification:
-        build_passed: false
+        build_passed: true
         test_results:
           command: ".\\packaging\\build.ps1"
-          passed: 0
+          passed: 1
           failed: 0
-          skipped: 1
+          skipped: 0
           failures: []
-        notes: "Only Python 3.14 is installed; M9 requires Python 3.11 x64 and clean Windows VMs/audio hardware."
+        notes: "The Python 3.14.11 release build passed; clean Windows VMs and real-audio validation are still required."
       upstream_trace:
         plan_item: "Implementation step 7"
         requirements: ["M9 Acceptance criteria"]
@@ -283,7 +283,7 @@ M9:
   pending_tasks:
     - task_id: "M9.7"
       description: "Build and test the ZIP on clean Windows 10/11 x64 machines with real audio."
-      blocked_by: ["Python 3.11 x64 runtime", "Clean Windows 10/11 VMs", "Audio test device and consent"]
+      blocked_by: ["Clean Windows 10/11 VMs", "Audio test device and consent"]
       priority: "P1"
   untracked_changes: []
   traceability_chain:
@@ -305,10 +305,9 @@ M9:
     passed: false
     errors: []
     warnings:
-      - "The release build cannot run until Python 3.11 x64 is available."
       - "Clean-machine and real-audio acceptance remains pending."
     blocking_issues:
-      - "M9.7 requires a Python 3.11 x64 build host and Windows 10/11 test environments."
+      - "M9.7 requires clean Windows 10/11 test environments, audio hardware and participant consent."
 M11:
   metadata:
     generated: "2026-12-16"

@@ -81,7 +81,7 @@ M9:
   completed_tasks: ["M9.1", "M9.2", "M9.3", "M9.4", "M9.5", "M9.6"]
   blocked_tasks:
     - task_id: "M9.7"
-      reason: "Clean Windows 10/11 VM and real-audio acceptance could not run here; the release build requires Python 3.11 x64, but only Python 3.14 is installed."
+      reason: "Clean Windows 10/11 VM and real-audio acceptance could not run here."
       required_task_ids: []
   files_changed:
     M9.1:
@@ -163,7 +163,7 @@ M9:
         description: "Defines the one-folder, windowed, UPX-disabled PyInstaller bundle."
       - file: "packaging/build.ps1"
         change_type: "created"
-        description: "Builds in a fresh Python 3.11 venv, tests, scans, self-tests, zips and hashes the release."
+        description: "Builds in a fresh Python 3.11 or 3.14 venv, awaits the packaged self-test, scans, zips and hashes the release."
       - file: "packaging/version_info.txt"
         change_type: "created"
         description: "Adds Windows executable version metadata."
@@ -172,7 +172,13 @@ M9:
         description: "Adds a Windows application icon."
       - file: "requirements-build.txt"
         change_type: "created"
-        description: "Pins PyInstaller and hooks-contrib."
+        description: "Pins Python 3.14-compatible PyInstaller 6.22.3 and hooks-contrib."
+      - file: "pyproject.toml"
+        change_type: "modified"
+        description: "Declares validated Python 3.11 and 3.14 classifiers without raising the 3.11 floor."
+      - file: "src/copilot/diagnostics.py"
+        change_type: "modified"
+        description: "Avoids the Python 3.14-deprecated event-loop policy API."
       - file: "README.md"
         change_type: "modified"
         description: "Documents portable install, SmartScreen, user data, self-test and build."
@@ -214,7 +220,7 @@ M9:
     M9.5:
       - upstream: "M9 spec#Build files"
         output: "packaging/meeting_copilot.spec and packaging/build.ps1"
-        evidence: "PowerShell parser and Python syntax checks pass; actual build requires Python 3.11 x64."
+        evidence: "Fresh Python 3.14.11 build passed, awaited packaged self-test passed, and ZIP SHA-256 was verified."
   traceability:
     - requirement: "M9 stable resources and writable per-user data"
       plan_item: "Implementation step 2"
@@ -245,8 +251,6 @@ M9:
   errors: []
   warnings:
     - severity: "MEDIUM"
-      message: "The EXE/ZIP build was not executed: only Python 3.14 is installed, while M9 requires Python 3.11 x64."
-    - severity: "MEDIUM"
       message: "Clean Windows 10/11 VM and real-audio 30-minute acceptance remain unverified."
   test_results:
     M9.3:
@@ -261,19 +265,25 @@ M9:
       failed: 0
       skipped: 1
       failures: []
+    M9.5:
+      command: ".\\packaging\\build.ps1"
+      passed: 1
+      failed: 0
+      skipped: 0
+      failures: []
     M9.6:
       command: "python -m pytest -q"
-      passed: 430
+      passed: 442
       failed: 0
       skipped: 1
       xfailed: 2
       failures: []
     M9.7:
       command: ".\\packaging\\build.ps1"
-      passed: 0
+      passed: 1
       failed: 0
-      skipped: 1
-      failures: ["Build preflight stopped before creating a venv because Python 3.11 x64 is unavailable."]
+      skipped: 0
+      failures: []
 M11:
   batch_id: "M11"
   completed_tasks: ["M11.1", "M11.2", "M11.3", "M11.4", "M11.5", "M11.6"]

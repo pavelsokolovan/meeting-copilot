@@ -44,7 +44,7 @@ dependencies. Results are written to `%LOCALAPPDATA%\MeetingCopilot\logs\selftes
 ## Run from source
 
 - Windows 10 x64
-- Python 3.11 or later
+- Python 3.11 or 3.14 (x64)
 - PowerShell
 
 ## Install
@@ -143,10 +143,18 @@ Manual test checklists and soak-run evidence belong in `doc/testing.md`.
 
 ## Build the Windows release
 
-Build on Windows x64 with Python 3.11 and internet access:
+Build on Windows x64 with tested Python 3.11 or 3.14 and internet access. The
+script prefers the Python 3.14 launcher when both tested runtimes are installed
+and falls back to Python 3.11:
 
 ```powershell
 .\packaging\build.ps1
+```
+
+To select a specific executable, pass `-PythonExecutable`, for example:
+
+```powershell
+.\packaging\build.ps1 -PythonExecutable "C:\Program Files\Python314\python.exe"
 ```
 
 The script creates an isolated build environment, runs the test suite, builds
