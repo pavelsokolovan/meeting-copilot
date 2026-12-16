@@ -309,3 +309,58 @@ M9:
       - "Clean-machine and real-audio acceptance remains pending."
     blocking_issues:
       - "M9.7 requires a Python 3.11 x64 build host and Windows 10/11 test environments."
+M11:
+  metadata:
+    generated: "2026-12-16"
+    source_tasks: "doc/spec/M11-language-auto-detect.md"
+    last_updated: "2026-12-16"
+  summary:
+    total_tasks: 6
+    completed_tasks: 6
+    in_progress_tasks: 0
+    pending_tasks: 0
+    blocked_tasks: 0
+    completion_percentage: 100.0
+  tasks:
+    - task_id: "M11.1"
+      description: "Add auto-detection configuration and persisted Settings control."
+      status: "completed"
+      files: ["config.toml", "src/copilot/config.py", "src/copilot/user_settings.py", "src/copilot/ui/settings_dialog.py"]
+    - task_id: "M11.2"
+      description: "Implement Deepgram multilingual request and word-level language resolution."
+      status: "completed"
+      files: ["src/copilot/stt/deepgram_backend.py", "src/copilot/stt/deepgram_messages.py"]
+    - task_id: "M11.3"
+      description: "Implement Whisper confidence-gated language detection with fallback."
+      status: "completed"
+      files: ["src/copilot/stt/whisper_backend.py", "src/copilot/stt/__init__.py"]
+    - task_id: "M11.4"
+      description: "Preserve detected languages through merging and manual asks."
+      status: "completed"
+      files: ["src/copilot/detect/pipeline.py", "src/copilot/manual.py", "src/copilot/session.py"]
+    - task_id: "M11.5"
+      description: "Wire auto-detection restart and overlay selection behavior."
+      status: "completed"
+      files: ["src/copilot/ui/app.py", "src/copilot/ui/overlay.py"]
+    - task_id: "M11.6"
+      description: "Document the feature and add focused regression coverage."
+      status: "completed"
+      files: ["README.md", "tests/"]
+  traceability_chain:
+    - chain_id: "TRACE-M11"
+      requirement: "M11 Spoken Language Auto-Detection"
+      plan_phase: "Implementation"
+      plan_item: "M11 sections 1-9"
+      tasks: ["M11.1", "M11.2", "M11.3", "M11.4", "M11.5", "M11.6"]
+      status: "complete"
+  validation:
+    passed: true
+    errors: []
+    warnings:
+      - "Real Deepgram and microphone audio acceptance requires live Windows credentials and audio."
+    blocking_issues: []
+    command: "python -m pytest -q"
+    passed_tests: 442
+    failed_tests: 0
+    skipped_tests: 1
+    xfailed_tests: 2

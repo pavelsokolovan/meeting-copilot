@@ -110,9 +110,13 @@ def run_overlay(foundation) -> int:
         runtime.manual_aggregator,
         runtime.answer_service,
         language=lambda: (
-            window_ref["window"].config.stt.language
+            (
+                None
+                if window_ref["window"].config.stt.auto_detect_language
+                else window_ref["window"].config.stt.language
+            )
             if "window" in window_ref
-            else config.stt.language
+            else (None if config.stt.auto_detect_language else config.stt.language)
         ),
         last_turn_count=lambda: (
             window_ref["window"].config.detect.manual_last_turns
@@ -152,7 +156,11 @@ def run_overlay(foundation) -> int:
             "listening",
             "paused",
         }
-        language_changed = config.stt.language != previous.stt.language
+        language_changed = (
+            config.stt.language != previous.stt.language
+            or config.stt.auto_detect_language
+            != previous.stt.auto_detect_language
+        )
         restart_fields_changed = (
             config.audio.output_device != previous.audio.output_device
             or config.stt.backend != previous.stt.backend

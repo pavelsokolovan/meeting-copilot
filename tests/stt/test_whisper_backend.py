@@ -33,6 +33,26 @@ class FakeModel:
         return iter([segment]), SimpleNamespace()
 
 
+class DetectingModel:
+    def __init__(self, language, probability):
+        self.language = language
+        self.probability = probability
+        self.calls = []
+
+    def transcribe(self, audio, **kwargs):
+        self.calls.append(kwargs["language"])
+        if kwargs["language"] is None:
+            info = SimpleNamespace(
+                language=self.language,
+                language_probability=self.probability,
+            )
+        else:
+            info = SimpleNamespace()
+        return iter(
+            [SimpleNamespace(text=f"result-{len(self.calls)}", no_speech_prob=0.1)]
+        ), info
+
+
 def settings(*, model="small"):
     return SimpleNamespace(
         model=model,
@@ -251,3 +271,39 @@ async def test_sub_400ms_speech_is_rejected_before_model_inference():
     await backend.stop()
 
     assert model.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("detected", "probability", "expected_language", "expected_calls"),
+    [
+        ("pl", 0.8, "pl", [None]),
+        ("ru", 0.4, "uk", [None, "uk"]),
+        ("de", 0.9, "uk", [None, "uk"]),
+    ],
+)
+async def test_auto_detect_accepts_only_confident_supported_language(
+    detected,
+    probability,
+    expected_language,
+    expected_calls,
+):
+    model = DetectingModel(detected, probability)
+    bus = EventBus()
+    finals = []
+    bus.subscribe(TranscriptFinal, finals.append)
+    backend = WhisperBackend(
+        settings(),
+        "uk",
+        bus,
+        auto_detect=True,
+        model_loader=lambda: model,
+        classifier=AmplitudeClassifier(),
+    )
+
+    await backend.start("uk")
+    await push_utterance(backend)
+    await backend.stop()
+
+    assert model.calls == expected_calls
+    assert finals[-1].lang == expected_language

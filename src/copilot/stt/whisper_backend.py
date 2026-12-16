@@ -44,6 +44,7 @@ class WhisperBackend:
         lossless: bool = False,
         model_loader: Callable[[], Any] | None = None,
         classifier: SpeechClassifier | None = None,
+        auto_detect: bool = False,
         clock: Callable[[], float] = time.monotonic,
         latency_callback: Callable[[float], None] | None = None,
     ) -> None:
@@ -53,6 +54,8 @@ class WhisperBackend:
         self.vad_silence_ms = settings.vad_silence_ms
         self.max_utterance_s = settings.max_utterance_s
         self.language = language
+        self.auto_detect = auto_detect
+        self._last_language = language
         self.event_bus = event_bus
         self.lossless = lossless
         self._model_loader = model_loader
@@ -76,6 +79,7 @@ class WhisperBackend:
             )
         self.dropped_utterances = 0
         self.language = language
+        self._last_language = language
         self.event_bus.publish(
             StatusChanged(
                 "stt",
@@ -134,7 +138,8 @@ class WhisperBackend:
                 "stt",
                 "ready",
                 f"backend=local, model={self.model_name}, "
-                f"compute_type={self.compute_type}, language={language}",
+                f"compute_type={self.compute_type}, language={language}, "
+                f"auto_detect={str(self.auto_detect).lower()}",
             )
         )
 
@@ -284,13 +289,28 @@ class WhisperBackend:
             utterance = item.utterance
             infer_started = self._clock()
             try:
-                text, no_speech_probabilities = await loop.run_in_executor(
-                    self._executor,
-                    _transcribe_sync,
-                    self._model,
-                    utterance,
-                    item.language,
-                )
+                if self.auto_detect:
+                    (
+                        text,
+                        no_speech_probabilities,
+                        actual_language,
+                    ) = await loop.run_in_executor(
+                        self._executor,
+                        _transcribe_auto_sync,
+                        self._model,
+                        utterance,
+                        self._last_language,
+                    )
+                    self._last_language = actual_language
+                else:
+                    text, no_speech_probabilities = await loop.run_in_executor(
+                        self._executor,
+                        _transcribe_sync,
+                        self._model,
+                        utterance,
+                        item.language,
+                    )
+                    actual_language = item.language
             except Exception as exc:
                 _logger.warning(
                     "Whisper inference failed (%s) for %.3fs speech span",
@@ -338,7 +358,7 @@ class WhisperBackend:
                 self.event_bus.publish(
                     TranscriptFinal(
                         text=normalize_text(text),
-                        lang=item.language,
+                        lang=actual_language,
                         t_start=utterance.t_start,
                         t_end=utterance.t_end,
                         speech_end_mono=utterance.speech_end_monotonic,
@@ -359,10 +379,7 @@ class WhisperBackend:
 
 
 def _transcribe_sync(model, utterance: Utterance, language: str):
-    import numpy as np
-
-    audio = np.frombuffer(utterance.pcm16, dtype="<i2").astype(np.float32)
-    audio /= 32768.0
+    audio = _utterance_audio(utterance)
     segments, _info = model.transcribe(
         audio,
         language=language,
@@ -372,6 +389,55 @@ def _transcribe_sync(model, utterance: Utterance, language: str):
         condition_on_previous_text=False,
         vad_filter=False,
     )
+    return _consume_segments(segments)
+
+
+def _transcribe_auto_sync(
+    model,
+    utterance: Utterance,
+    fallback_language: str,
+):
+    audio = _utterance_audio(utterance)
+    segments, info = model.transcribe(
+        audio,
+        language=None,
+        task="transcribe",
+        beam_size=1,
+        temperature=0.0,
+        condition_on_previous_text=False,
+        vad_filter=False,
+    )
+    detected_language = getattr(info, "language", None)
+    probability = float(getattr(info, "language_probability", 0.0) or 0.0)
+    if (
+        detected_language in {"pl", "en", "ru", "uk"}
+        and probability >= 0.5
+    ):
+        text, no_speech_probabilities = _consume_segments(segments)
+        return text, no_speech_probabilities, detected_language
+
+    segments, _info = model.transcribe(
+        audio,
+        language=fallback_language,
+        task="transcribe",
+        beam_size=1,
+        temperature=0.0,
+        condition_on_previous_text=False,
+        vad_filter=False,
+    )
+    text, no_speech_probabilities = _consume_segments(segments)
+    return text, no_speech_probabilities, fallback_language
+
+
+def _utterance_audio(utterance: Utterance):
+    import numpy as np
+
+    audio = np.frombuffer(utterance.pcm16, dtype="<i2").astype(np.float32)
+    audio /= 32768.0
+    return audio
+
+
+def _consume_segments(segments) -> tuple[str, list[float]]:
     texts: list[str] = []
     no_speech_probabilities: list[float] = []
     for segment in segments:

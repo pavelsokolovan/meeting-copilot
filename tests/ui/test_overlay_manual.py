@@ -202,6 +202,27 @@ def test_selection_in_row_and_font(window):
     assert widget.answer.font().pointSize() == 20
 
 
+def test_auto_detect_disables_overlay_selector_and_uses_row_language(window):
+    _, bus, _, widget = window
+    auto_config = widget.config.model_copy(
+        update={
+            "stt": widget.config.stt.model_copy(
+                update={"auto_detect_language": True}
+            )
+        }
+    )
+    widget._settings_saved(auto_config)
+    bus.publish(TurnCommitted(7, "Вибраний текст", "uk", 1, 2, "dropped"))
+
+    widget._selection_released("Вибраний", (7,))
+
+    assert not widget.language.isEnabled()
+    assert widget.language.toolTip() == "Auto-detect is on (see Settings)"
+    assert widget.selection_state.get().lang == "uk"
+    widget.open_input("Редагувати", (7,))
+    assert widget.input_language.currentText() == "uk"
+
+
 def test_ask_hint_describes_hover_action(window):
     _, bus, _, widget = window
     bus.publish(StatusChanged("llm", "ready", ""))

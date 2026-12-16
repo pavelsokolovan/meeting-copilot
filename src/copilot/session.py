@@ -174,6 +174,7 @@ class ListeningSession:
                 "session_start",
                 session_id=self._session_id,
                 language=self.config.stt.language,
+                auto_detect_language=self.config.stt.auto_detect_language,
                 backend=self.config.stt.backend,
             )
             from .session_log import default_sessions_directory
@@ -194,6 +195,7 @@ class ListeningSession:
                 mode=self.config.detect.mode,
                 merge_window_s=self.config.detect.merge_window_s,
                 retain_turns=self.config.detect.retain_turns,
+                auto_detect=self.config.stt.auto_detect_language,
                 context=context,
             )
             self._set_startup_phase("stt_manager")

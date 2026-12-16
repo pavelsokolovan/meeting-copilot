@@ -114,7 +114,7 @@ class ManualAskController:
         aggregator: Callable[[], _ManualAggregator | None],
         answer_service: Callable[[], _AnswerService | None],
         *,
-        language: Callable[[], str] | None = None,
+        language: Callable[[], str | None] | None = None,
         last_turn_count: Callable[[], int] | None = None,
     ) -> None:
         self.bus = bus
@@ -149,7 +149,10 @@ class ManualAskController:
     def ask_text(self, text: str, lang: str | None = None) -> None:
         aggregator = self._get_aggregator()
         if aggregator is not None:
-            aggregator.ask_text(text, lang or self._language())
+            aggregator.ask_text(
+                text,
+                lang if lang is not None else self._language(),
+            )
 
     def cancel(self) -> None:
         service = self._answer_service()

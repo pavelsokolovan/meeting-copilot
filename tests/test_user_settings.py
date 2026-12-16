@@ -16,7 +16,10 @@ def test_settings_store_persists_only_geometry_and_whitelisted_overrides(
         {
             "llm": {"mode": "sales"},
             "ui": {"font_size": 18},
-            "stt": {"local": {"model": "base"}},
+            "stt": {
+                "auto_detect_language": True,
+                "local": {"model": "base"},
+            },
         }
     )
 
@@ -28,6 +31,7 @@ def test_settings_store_persists_only_geometry_and_whitelisted_overrides(
     assert config.llm.mode == "sales"
     assert config.ui.font_size == 18
     assert config.stt.local.model == "base"
+    assert config.stt.auto_detect_language is True
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert set(payload) == {"schema_version", "window", "layout", "overrides"}
     assert "key" not in path.read_text(encoding="utf-8").lower()

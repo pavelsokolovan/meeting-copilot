@@ -274,3 +274,91 @@ M9:
       failed: 0
       skipped: 1
       failures: ["Build preflight stopped before creating a venv because Python 3.11 x64 is unavailable."]
+M11:
+  batch_id: "M11"
+  completed_tasks: ["M11.1", "M11.2", "M11.3", "M11.4", "M11.5", "M11.6"]
+  blocked_tasks: []
+  files_changed:
+    M11.1:
+      - file: "config.toml"
+        change_type: "modified"
+        description: "Added the default-off auto-detection setting."
+      - file: "src/copilot/config.py"
+        change_type: "modified"
+        description: "Added validated SttSettings.auto_detect_language."
+      - file: "src/copilot/user_settings.py"
+        change_type: "modified"
+        description: "Whitelisted the persisted auto-detection override."
+      - file: "src/copilot/ui/settings_dialog.py"
+        change_type: "modified"
+        description: "Added the auto-detection checkbox and fallback-language label."
+    M11.2:
+      - file: "src/copilot/stt/deepgram_backend.py"
+        change_type: "modified"
+        description: "Requests multilingual transcription, language hints and shorter endpointing."
+      - file: "src/copilot/stt/deepgram_messages.py"
+        change_type: "modified"
+        description: "Resolves final and partial event languages by supported word-language majority."
+    M11.3:
+      - file: "src/copilot/stt/whisper_backend.py"
+        change_type: "modified"
+        description: "Detects with Whisper and retranscribes on low confidence or unsupported languages."
+      - file: "src/copilot/stt/__init__.py"
+        change_type: "modified"
+        description: "Propagates auto-detection to local backends, including auto fallback."
+    M11.4:
+      - file: "src/copilot/detect/pipeline.py"
+        change_type: "modified"
+        description: "Merges cross-language finals and resolves manual source/last-turn languages."
+      - file: "src/copilot/manual.py"
+        change_type: "modified"
+        description: "Allows auto-mode callers to pass no explicit language."
+      - file: "src/copilot/session.py"
+        change_type: "modified"
+        description: "Propagates auto mode to aggregation and records it in session_start."
+    M11.5:
+      - file: "src/copilot/ui/app.py"
+        change_type: "modified"
+        description: "Uses detected languages for manual actions and restarts on flag changes."
+      - file: "src/copilot/ui/overlay.py"
+        change_type: "modified"
+        description: "Disables the live selector in auto mode and uses row languages for selections."
+    M11.6:
+      - file: "README.md"
+        change_type: "modified"
+        description: "Documents spoken-language auto-detection."
+      - file: "tests/"
+        change_type: "modified"
+        description: "Adds config, Deepgram, Whisper, aggregation, manual and UI coverage."
+  traceability:
+    - requirement: "M11 configuration and Settings"
+      task: "M11.1"
+      status: "completed"
+    - requirement: "M11 Deepgram request and parsing"
+      task: "M11.2"
+      status: "completed"
+    - requirement: "M11 local Whisper detection and fallback"
+      task: "M11.3"
+      status: "completed"
+    - requirement: "M11 question and manual language flow"
+      task: "M11.4"
+      status: "completed"
+    - requirement: "M11 UI restart and selector behavior"
+      task: "M11.5"
+      status: "completed"
+    - requirement: "M11 tests and documentation"
+      task: "M11.6"
+      status: "completed"
+  protocol_violation: false
+  errors: []
+  warnings:
+    - severity: "MEDIUM"
+      message: "Live Deepgram, microphone and Windows 10 real-audio acceptance require credentials and participant-consented audio."
+  test_results:
+    M11:
+      command: "python -m pytest -q"
+      passed: 442
+      failed: 0
+      skipped: 1
+      xfailed: 2
+      failures: []

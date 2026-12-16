@@ -5,6 +5,7 @@ sample_rate = 16000
 [stt]
 backend = "auto"
 language = "uk"
+auto_detect_language = false
 deepgram_model = "nova-3"
 deepgram_url = "wss://api.eu.deepgram.com/v1/listen"
 deepgram_budget_minutes = 25000

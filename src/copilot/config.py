@@ -55,6 +55,7 @@ class SttSettings(BaseModel):
 
     backend: Literal["auto", "deepgram", "local"]
     language: Literal["pl", "en", "ru", "uk"]
+    auto_detect_language: bool = False
     deepgram_model: str = Field(min_length=1)
     deepgram_url: str = "wss://api.eu.deepgram.com/v1/listen"
     deepgram_budget_minutes: int = Field(gt=0)

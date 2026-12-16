@@ -49,11 +49,12 @@ class FakeSocket:
         self.close_event.set()
 
 
-def stt_settings():
+def stt_settings(*, auto_detect_language=False):
     return SimpleNamespace(
         deepgram_model="nova-3",
         deepgram_url="wss://api.eu.deepgram.com/v1/listen",
         language="en",
+        auto_detect_language=auto_detect_language,
     )
 
 
@@ -103,6 +104,30 @@ async def test_protocol_parameters_auth_and_stop():
         json.loads(item) for item in socket.sent if isinstance(item, str)
     ]
     assert [event.text for event in finals] == ["close flush works"]
+
+
+@pytest.mark.asyncio
+async def test_auto_detect_protocol_parameters():
+    socket = FakeSocket()
+    captured = {}
+
+    async def connector(url, **kwargs):
+        captured["url"] = url
+        return socket
+
+    backend = DeepgramBackend(
+        stt_settings(auto_detect_language=True),
+        "test-key",
+        EventBus(),
+        connector=connector,
+    )
+    await backend.start("uk")
+
+    query = parse_qs(urlsplit(captured["url"]).query)
+    assert query["language"] == ["multi"]
+    assert query["language_hint"] == ["en", "pl", "ru", "uk"]
+    assert query["endpointing"] == ["100"]
+    await backend.abort()
 
 
 @pytest.mark.asyncio

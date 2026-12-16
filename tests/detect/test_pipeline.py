@@ -62,7 +62,13 @@ class FakeScheduler:
         self.clock.value = target
 
 
-def create_aggregator(*, mode="questions", language="en", merge_window_s=1.5):
+def create_aggregator(
+    *,
+    mode="questions",
+    language="en",
+    merge_window_s=1.5,
+    auto_detect=False,
+):
     clock = FakeClock()
     scheduler = FakeScheduler(clock)
     bus = EventBus()
@@ -72,6 +78,7 @@ def create_aggregator(*, mode="questions", language="en", merge_window_s=1.5):
         language=language,
         mode=mode,
         merge_window_s=merge_window_s,
+        auto_detect=auto_detect,
         context=context,
         clock=clock,
         scheduler=scheduler,
@@ -245,6 +252,38 @@ async def test_language_comes_from_final_and_empty_language_falls_back():
     assert questions[-1].lang == "pl"
     bus.publish(final("What changed?", 2, 3, lang="en"))
     assert questions[-1].lang == "en"
+    aggregator.close()
+
+
+@pytest.mark.asyncio
+async def test_auto_detect_merges_languages_and_uses_longer_part_language():
+    aggregator, bus, _, _, scheduler, questions, _, _ = create_aggregator(
+        auto_detect=True
+    )
+    bus.publish(final("Скажи про", 0, 1, lang="ru"))
+    bus.publish(final("ваш досвід з Python?", 1.1, 2.5, lang="uk"))
+
+    scheduler.advance(1.5)
+    assert len(questions) == 1
+    assert questions[0].text == "Скажи про ваш досвід з Python?"
+    assert questions[0].lang == "uk"
+    aggregator.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_auto_detect_uses_newest_source_turn_language():
+    aggregator, bus, _, _, scheduler, questions, _, _ = create_aggregator(
+        auto_detect=True
+    )
+    bus.publish(final("first statement", 0, 1, lang="en"))
+    scheduler.advance(1.5)
+    bus.publish(final("друга заява", 2, 3, lang="uk"))
+    scheduler.advance(1.5)
+
+    assert aggregator.ask_turns((1, 2), None)
+    assert questions[-1].lang == "uk"
+    assert aggregator.ask_text("typed", None)
+    assert questions[-1].lang == "uk"
     aggregator.close()
 
 

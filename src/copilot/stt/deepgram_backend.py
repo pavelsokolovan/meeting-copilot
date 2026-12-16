@@ -47,6 +47,9 @@ class DeepgramBackend:
             "wss://api.eu.deepgram.com/v1/listen",
         )
         self.language = getattr(settings, "language", "en")
+        self.auto_detect_language = getattr(
+            settings, "auto_detect_language", False
+        )
         self.event_bus = event_bus
         self.lossless = lossless
         self._api_key = api_key
@@ -74,7 +77,10 @@ class DeepgramBackend:
         self._last_sent_at = 0.0
         self._last_overflow_event_at: float | None = None
         self._arrival_times: deque[tuple[int, float]] = deque()
-        self._utterance = DeepgramUtterance(settings.language)
+        self._utterance = DeepgramUtterance(
+            settings.language,
+            auto_detect=self.auto_detect_language,
+        )
         self._last_partial_text: str | None = None
         self._unknown_messages = 0
         self._batch_started_at: float | None = None
@@ -106,19 +112,25 @@ class DeepgramBackend:
             raise STTBackendError("Deepgram URL must start with wss://")
         parameters = {
             "model": self.model_name,
-            "language": self.language,
+            "language": (
+                "multi" if self.auto_detect_language else self.language
+            ),
             "encoding": "linear16",
             "sample_rate": "16000",
             "channels": "1",
             "interim_results": "true",
-            "endpointing": "300",
+            "endpointing": (
+                "100" if self.auto_detect_language else "300"
+            ),
             "utterance_end_ms": "1000",
             "vad_events": "true",
             "smart_format": "true",
             "punctuate": "true",
             "mip_opt_out": "true",
         }
-        query = urlencode(parameters)
+        if self.auto_detect_language:
+            parameters["language_hint"] = ["en", "pl", "ru", "uk"]
+        query = urlencode(parameters, doseq=True)
         return f"{parts.scheme}://{parts.netloc}{parts.path}?{query}"
 
     async def start(self, language: str) -> None:
@@ -130,7 +142,10 @@ class DeepgramBackend:
             raise STTBackendError("Deepgram backend is already started")
 
         self.language = language
-        self._utterance = DeepgramUtterance(language)
+        self._utterance = DeepgramUtterance(
+            language,
+            auto_detect=self.auto_detect_language,
+        )
         self._started = True
         self._stopping = False
         self._aborted = False
@@ -408,7 +423,9 @@ class DeepgramBackend:
                         "stt",
                         "ready",
                         f"backend=deepgram, model={self.model_name}, "
-                        f"language={self.language}, host={urlsplit(self.deepgram_url).netloc}",
+                        f"language={self.language}, "
+                        f"auto_detect={str(self.auto_detect_language).lower()}, "
+                        f"host={urlsplit(self.deepgram_url).netloc}",
                     )
                 )
                 return

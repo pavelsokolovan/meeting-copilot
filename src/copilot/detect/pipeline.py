@@ -50,6 +50,7 @@ class _PendingTurn:
     arrival: float
     speech_end_mono: float | None = None
     final_mono: float | None = None
+    word_count: int = 0
 
 
 class _LoopScheduler:
@@ -76,6 +77,7 @@ class TurnAggregator:
         merge_window_s: float,
         context: ConversationContext,
         retain_turns: int = 20,
+        auto_detect: bool = False,
         clock=time.monotonic,
         scheduler: Scheduler | None = None,
         on_turn: Callable[[ContextTurn, QuestionDetected | None], None] | None = None,
@@ -94,6 +96,7 @@ class TurnAggregator:
         self.merge_window_s = merge_window_s
         self.context = context
         self.retain_turns = retain_turns
+        self.auto_detect = auto_detect
         self.on_turn = on_turn
         self._clock = clock
         self._scheduler: Scheduler | None = scheduler
@@ -155,7 +158,12 @@ class TurnAggregator:
     def _accept_final(self, event: TranscriptFinal) -> None:
         if not has_words(event.text):
             return
-        lang = event.lang or self.language
+        lang = (
+            event.lang
+            if event.lang in {"pl", "en", "ru", "uk"}
+            else self._last_turn_lang
+        )
+        word_count = len(re.findall(r"\w+", event.text, flags=re.UNICODE))
         arrival = self._clock()
         flush_current = False
         with self._lock:
@@ -166,12 +174,15 @@ class TurnAggregator:
                 gap = event.t_start - pending.t_end
                 mergeable = (
                     -_CLOCK_RESTART_TOLERANCE_S <= gap <= self.merge_window_s
-                    and lang == pending.lang
+                    and (self.auto_detect or lang == pending.lang)
                 )
                 if not mergeable:
                     flush_current = True
                 else:
                     pending.text = f"{pending.text} {event.text}"
+                    if self.auto_detect and word_count > pending.word_count:
+                        pending.lang = lang
+                    pending.word_count += word_count
                     pending.t_end = event.t_end
                     pending.t_final = arrival
                     pending.arrival = arrival
@@ -187,6 +198,7 @@ class TurnAggregator:
                     arrival=arrival,
                     speech_end_mono=event.speech_end_mono,
                     final_mono=event.final_mono,
+                    word_count=word_count,
                 )
 
         if flush_current:
@@ -203,6 +215,7 @@ class TurnAggregator:
                     arrival=arrival,
                     speech_end_mono=event.speech_end_mono,
                     final_mono=event.final_mono,
+                    word_count=word_count,
                 )
 
         with self._lock:
@@ -483,13 +496,13 @@ class TurnAggregator:
         clean_text = " ".join(text.split())
         sources = tuple(dict.fromkeys(int(turn_id) for turn_id in source_turn_ids))
         return self._dispatch_manual(
-            lambda: self._ask_text_on_loop(clean_text, lang or self.language, sources)
+            lambda: self._ask_text_on_loop(clean_text, lang, sources)
         )
 
     def _ask_text_on_loop(
         self,
         text: str,
-        lang: str,
+        lang: str | None,
         source_turn_ids: tuple[int, ...],
     ) -> None:
         if not has_words(text):
@@ -499,8 +512,21 @@ class TurnAggregator:
             if not self._started or self._closed:
                 self.bus.publish(ManualAskRejected("not_running"))
                 return
+            selected_lang = lang
+            if selected_lang is None:
+                source_ids = set(source_turn_ids)
+                selected_lang = next(
+                    (
+                        self._turn_languages[turn.turn_id]
+                        for turn in reversed(self._turns)
+                        if turn.turn_id in source_ids
+                        and turn.turn_id in self._turn_languages
+                    ),
+                    self._last_turn_lang if not source_ids else self.language,
+                )
             self._turn_id += 1
             turn_id = self._turn_id
+        assert selected_lang is not None
         now = self._clock()
         turn = self.context.add_turn(
             "THEM",
@@ -511,8 +537,8 @@ class TurnAggregator:
         )
         with self._lock:
             self._last_turn = turn
-            self._last_turn_lang = lang
-            self._turn_languages[turn.turn_id] = lang
+            self._last_turn_lang = selected_lang
+            self._turn_languages[turn.turn_id] = selected_lang
             self._manual_turn_ids.add(turn.turn_id)
             self._turns.append(turn)
             self._trim_turn_tracking_locked()
@@ -521,10 +547,10 @@ class TurnAggregator:
             "manual",
             now,
             0.0,
-            lang,
+            selected_lang,
             tuple(source_turn_ids),
         )
-        self._report_turn(turn, question, lang)
+        self._report_turn(turn, question, selected_lang)
 
     def _dispatch_manual(self, action: Callable[[], None]) -> bool:
         loop = self._loop

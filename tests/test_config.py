@@ -51,6 +51,7 @@ def test_valid_config_loads(tmp_path):
 
     assert config.audio.sample_rate == 16000
     assert config.stt.language == "pl"
+    assert config.stt.auto_detect_language is False
     assert config.llm.mode == "sales"
 
 

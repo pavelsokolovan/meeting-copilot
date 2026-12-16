@@ -55,6 +55,15 @@ class SettingsDialog(QDialog):
         self.backend = self._combo(_BACKENDS, config.stt.backend)
         self.local_model = QLineEdit(config.stt.local.model)
         self.language = self._combo(_LANGUAGES, config.stt.language)
+        self.language_label = QLabel()
+        self.auto_detect_language = QCheckBox("Auto-detect spoken language")
+        self.auto_detect_language.setChecked(
+            config.stt.auto_detect_language
+        )
+        self.auto_detect_language.toggled.connect(
+            self._update_language_label
+        )
+        self._update_language_label()
         self.llm_model = QLineEdit(config.llm.model)
         self.mode = self._combo(_MODES, config.llm.mode)
         self.auto_answer = QComboBox()
@@ -77,7 +86,8 @@ class SettingsDialog(QDialog):
         form.addRow("Audio output device", self.output)
         form.addRow("STT backend", self.backend)
         form.addRow("Whisper model (already downloaded)", self.local_model)
-        form.addRow("STT language", self.language)
+        form.addRow(self.auto_detect_language)
+        form.addRow(self.language_label, self.language)
         form.addRow("Claude model", self.llm_model)
         form.addRow("Answer mode", self.mode)
         form.addRow("Auto-detect & send questions", self.auto_answer)
@@ -110,7 +120,8 @@ class SettingsDialog(QDialog):
         usage = QLabel(self._usage_text())
         usage.setWordWrap(True)
         self.apply_notice = QLabel(
-            "Mode, font size and opacity apply immediately. Language restarts listening. "
+            "Mode, font size and opacity apply immediately. Language and "
+            "auto-detection restart listening. "
             "Device, backend, Whisper model and Claude model apply on the next Start."
         )
         self.apply_notice.setWordWrap(True)
@@ -151,6 +162,13 @@ class SettingsDialog(QDialog):
         control.addItems(values)
         control.setCurrentText(current)
         return control
+
+    def _update_language_label(self, _checked: bool = False) -> None:
+        self.language_label.setText(
+            "Fallback language"
+            if self.auto_detect_language.isChecked()
+            else "Language"
+        )
 
     def _usage_text(self) -> str:
         try:
@@ -233,6 +251,7 @@ class SettingsDialog(QDialog):
             "stt": {
                 "backend": self.backend.currentText(),
                 "language": self.language.currentText(),
+                "auto_detect_language": self.auto_detect_language.isChecked(),
                 "local": {"model": self.local_model.text().strip()},
             },
             "detect": {"auto_answer": self.auto_answer.currentText() == "Yes"},

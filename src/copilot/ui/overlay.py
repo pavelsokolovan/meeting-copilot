@@ -80,7 +80,11 @@ class OverlayWindow(QMainWindow):
                 runtime.event_bus,
                 runtime.manual_aggregator,
                 runtime.answer_service,
-                language=lambda: self.config.stt.language,
+                language=lambda: (
+                    None
+                    if self.config.stt.auto_detect_language
+                    else self.config.stt.language
+                ),
                 last_turn_count=lambda: self.config.detect.manual_last_turns,
             )
         if selection_state is None:
@@ -197,9 +201,14 @@ class OverlayWindow(QMainWindow):
         self.mode.currentTextChanged.connect(self._change_mode)
         self.language = QComboBox()
         self.language.setMaximumWidth(58)
-        self.language.addItems(_LANGUAGES)
-        self.language.setCurrentText(self.config.stt.language)
-        self.language.currentTextChanged.connect(self._change_language)
+        for language in _LANGUAGES:
+            self.language.addItem(language.upper(), language)
+        self.language.setCurrentIndex(
+            self.language.findData(self.config.stt.language)
+        )
+        self.language.currentIndexChanged.connect(
+            lambda index: self._change_language(self.language.itemData(index))
+        )
         self.start_button = QPushButton("Start")
         self.start_button.setMaximumWidth(58)
         self.start_button.setToolTip(
@@ -943,7 +952,8 @@ class OverlayWindow(QMainWindow):
         self.language.blockSignals(True)
         self.language.setCurrentIndex(self.language.findData(config.stt.language))
         self.language.blockSignals(False)
-        self.input_language.setCurrentText(config.stt.language)
+        self.input_language.setCurrentText(self._default_typed_language())
+        self._apply_language_mode()
         self.on_settings_saved(config, previous)
         self._render()
 
@@ -1115,7 +1125,13 @@ class OverlayWindow(QMainWindow):
         if not text or not source_turn_ids:
             self.ask_selection_button.hide()
             return
-        lang = self.language.currentText()
+        lang = (
+            self._language_for_turn_ids(source_turn_ids)
+            if self.config.stt.auto_detect_language
+            else self.language.currentData() or self.config.stt.language
+        )
+        if lang not in _LANGUAGES:
+            lang = self.config.stt.language
         self.selection_state.set(text, tuple(source_turn_ids), lang)
         self.view_model.turn_list.set_selection(text, tuple(source_turn_ids), lang)
         self.ask_selection_button.setVisible(bool(text.strip()))
@@ -1177,7 +1193,7 @@ class OverlayWindow(QMainWindow):
         if not self.finish_notes_card():
             return
         if text is None:
-            self.input_language.setCurrentText(self.config.stt.language)
+            self.input_language.setCurrentText(self._default_typed_language())
             selection = self.selection_state.get()
             if selection.text:
                 text = selection.text
@@ -1187,14 +1203,19 @@ class OverlayWindow(QMainWindow):
                 latest = self.view_model.turn_list.rows[-1]
                 text = latest.text
                 source_turn_ids = (latest.turn_id,)
+                self.input_language.setCurrentText(latest.lang)
             else:
                 text = ""
         else:
-            self.input_language.setCurrentText(self.config.stt.language)
+            self.input_language.setCurrentText(
+                self._language_for_turn_ids(source_turn_ids)
+                if source_turn_ids and self.config.stt.auto_detect_language
+                else self._default_typed_language()
+            )
         self._input_source_turn_ids = tuple(source_turn_ids)
         self.input_text.setPlainText(text or "")
         if not source_turn_ids:
-            self.input_language.setCurrentText(self.config.stt.language)
+            self.input_language.setCurrentText(self._default_typed_language())
         self.input_panel.show()
         self._update_focus_policy()
         self.input_text.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -1339,7 +1360,10 @@ class OverlayWindow(QMainWindow):
         )
         self.ask_selection_button.setEnabled(state.llm_enabled)
         busy = state.session_state in {"starting", "stopping"}
-        self.language.setEnabled(not busy)
+        self.language.setEnabled(
+            not busy and not self.config.stt.auto_detect_language
+        )
+        self._apply_language_mode()
         self.footer.set_state(state)
         if self.demo_mode:
             self.start_button.setEnabled(False)
@@ -1355,6 +1379,27 @@ class OverlayWindow(QMainWindow):
     def set_demo_mode(self) -> None:
         self.demo_mode = True
         self._render()
+
+    def _default_typed_language(self) -> str:
+        if (
+            self.config.stt.auto_detect_language
+            and self.view_model.turn_list.rows
+        ):
+            return self.view_model.turn_list.rows[-1].lang
+        return self.config.stt.language
+
+    def _language_for_turn_ids(self, turn_ids: tuple[int, ...]) -> str:
+        requested = set(int(turn_id) for turn_id in turn_ids)
+        for row in reversed(self.view_model.turn_list.rows):
+            if row.turn_id in requested:
+                return row.lang
+        return self._default_typed_language()
+
+    def _apply_language_mode(self) -> None:
+        auto_detect = self.config.stt.auto_detect_language
+        self.language.setToolTip(
+            "Auto-detect is on (see Settings)" if auto_detect else ""
+        )
 
     def _answer_height_changed(self, *_args) -> None:
         sizes = self.splitter.sizes()

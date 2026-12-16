@@ -69,6 +69,26 @@ def test_controller_routes_every_manual_action_to_existing_apis():
     assert service.calls == [("cancel", None), ("regenerate", "same", None)]
 
 
+def test_controller_auto_mode_does_not_override_detected_language():
+    aggregator = FakeAggregator()
+    controller = ManualAskController(
+        EventBus(),
+        lambda: aggregator,
+        lambda: FakeAnswerService(),
+        language=lambda: None,
+    )
+
+    controller.ask_last(2)
+    controller.ask_turns((7, 8))
+    controller.ask_text("typed text")
+
+    assert aggregator.calls == [
+        ("ask_last", 2, None),
+        ("ask_turns", (7, 8), None),
+        ("ask_text", "typed text", None, ()),
+    ]
+
+
 def test_manual_action_registry_always_has_mouse_entry():
     assert MANUAL_ACTIONS
     assert all(action.mouse_entry for action in MANUAL_ACTIONS)

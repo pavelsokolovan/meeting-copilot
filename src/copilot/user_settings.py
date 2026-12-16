@@ -18,7 +18,7 @@ from .paths import user_dir
 
 _OVERRIDE_FIELDS = {
     "audio": {"output_device"},
-    "stt": {"backend", "language", "local"},
+    "stt": {"backend", "language", "auto_detect_language", "local"},
     "detect": {"auto_answer"},
     "llm": {"model", "mode"},
     "ui": {"font_size", "opacity"},
