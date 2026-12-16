@@ -13,9 +13,11 @@ from ..audio.base import AUDIO_FRAME_BYTES
 from ..config import LocalSttSettings
 from ..event_bus import EventBus
 from ..events import ErrorEvent, StatusChanged, TranscriptFinal
+from ..paths import FROZEN
 from ..vad import SpeechClassifier, Utterance, VADSegmenter, WebRtcSpeechClassifier
 from .base import STTBackendError
 from .guard import drop_reason, normalize_text, speech_span_drop_reason
+from .model_download import is_model_downloaded, model_path
 
 
 _STOP = object()
@@ -200,6 +202,12 @@ class WhisperBackend:
                     f"python tools/download_model.py --model {self.model_name}."
                 ) from exc
         try:
+            if FROZEN and not is_model_downloaded(self.model_name):
+                raise STTBackendError(
+                    f"Whisper model {self.model_name!r} is not available. "
+                    "Connect to the internet and restart Meeting Copilot to "
+                    "download it, or use Deepgram transcription."
+                )
             from faster_whisper import WhisperModel
         except ImportError as exc:
             raise STTBackendError(
@@ -209,7 +217,7 @@ class WhisperBackend:
 
         try:
             return WhisperModel(
-                self.model_name,
+                str(model_path(self.model_name)) if FROZEN else self.model_name,
                 device="cpu",
                 compute_type=self.compute_type,
                 cpu_threads=self.cpu_threads,

@@ -21,7 +21,7 @@ mode = "questions"
 auto_answer = false
 merge_window_s = 1.5
 manual_last_turns = 2
-retain_turns = 20
+retain_turns = 200
 record_misses = false
 
 [llm]

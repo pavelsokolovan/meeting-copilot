@@ -242,8 +242,10 @@ class OverlayViewModel:
         *,
         configured_backend: str = "auto",
         retain_turns: int = 20,
+        auto_answer: bool = True,
     ) -> None:
         self.configured_backend = configured_backend
+        self.auto_answer = auto_answer
         self.state = ViewState()
         self.turn_list = TurnListModel(retain_turns)
 
@@ -349,6 +351,14 @@ class OverlayViewModel:
                 self._trim_heard()
                 state.can_force_answer = True
         elif isinstance(event, QuestionDetected):
+            if (
+                not self.auto_answer
+                and event.reason != "manual"
+                and state.answer
+                and state.answer_question_id is not None
+                and state.answer_question_id != str(event.question_id)
+            ):
+                return state
             question_id = str(event.question_id)
             card = self._find_question(question_id)
             if card is None:

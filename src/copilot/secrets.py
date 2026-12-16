@@ -5,13 +5,15 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .paths import config_path as default_config_path
+
 
 _KEYRING_SERVICE = "MeetingCopilot"
 _SUPPORTED_KEYS = {"DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY"}
 
 
 def _env_file_value(name: str, config_path: str | Path | None) -> str | None:
-    path = Path(config_path) if config_path is not None else Path("config.toml")
+    path = Path(config_path) if config_path is not None else default_config_path()
     env_path = path.resolve().parent / ".env"
     try:
         from dotenv import dotenv_values

@@ -6,17 +6,16 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
-import os
 import time
+
+from .paths import user_dir
 
 
 SCHEMA_VERSION = 1
 
 
 def default_sessions_directory() -> Path:
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    base = Path(local_app_data) if local_app_data else Path.home() / ".local" / "share"
-    return base / "MeetingCopilot" / "sessions"
+    return user_dir() / "sessions"
 
 
 class SessionLog:

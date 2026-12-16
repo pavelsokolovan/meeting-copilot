@@ -44,6 +44,25 @@ def test_question_answer_timing_and_transient_error_reduction():
     assert model.state.error == ""
 
 
+def test_auto_answer_off_keeps_answer_visible_when_non_manual_question_appears():
+    model = OverlayViewModel(auto_answer=False)
+    model.apply(QuestionDetected("First question?", "manual", question_id=1, turn_id=1))
+    model.apply(AnswerStarted("1"))
+    model.apply(AnswerDelta("1", "First answer"))
+    model.apply(AnswerDone("1", {"first_token_s": 0.2, "total_s": 0.8}))
+
+    model.apply(QuestionDetected("Auto question?", "punctuation", question_id=2, turn_id=2))
+
+    assert model.state.question == "First question?"
+    assert model.state.answer == "First answer"
+    assert model.state.selected_question_id == "1"
+
+    model.apply(QuestionDetected("Manual follow-up?", "manual", question_id=3, turn_id=3))
+
+    assert model.state.question == "Manual follow-up?"
+    assert model.state.answer == ""
+
+
 def test_session_start_clears_old_content_and_no_audio_warning_uses_20_seconds():
     model = OverlayViewModel()
     model.apply(TranscriptFinal("old text", "en", 0, 1))

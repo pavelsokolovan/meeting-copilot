@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from .base import STTBackendError
+from ..paths import user_dir
 
 
 class UsageLedgerError(STTBackendError):
@@ -20,10 +21,7 @@ class UsageLedgerError(STTBackendError):
 
 
 def default_usage_path() -> Path:
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        return Path(local_app_data) / "MeetingCopilot" / "deepgram-usage.json"
-    return Path.home() / ".local" / "share" / "MeetingCopilot" / "deepgram-usage.json"
+    return user_dir() / "deepgram-usage.json"
 
 
 class DeepgramUsageStore:

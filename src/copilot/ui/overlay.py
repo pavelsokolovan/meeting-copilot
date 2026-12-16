@@ -94,6 +94,7 @@ class OverlayWindow(QMainWindow):
         self.view_model = OverlayViewModel(
             configured_backend=config.stt.backend,
             retain_turns=config.detect.retain_turns,
+            auto_answer=config.detect.auto_answer,
         )
         self._last_bridge_delta: float | None = None
         self._first_delta_pending = False
@@ -725,6 +726,7 @@ class OverlayWindow(QMainWindow):
         session = getattr(self.runtime, "_session", None)
         if session is not None and session.service is not None:
             session.service._auto_answer = enabled
+        self.view_model.auto_answer = enabled
         try:
             self.store.save_overrides({"detect": {"auto_answer": enabled}})
         except Exception:

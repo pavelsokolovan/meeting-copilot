@@ -76,3 +76,201 @@ test_results:
     skipped: 1
     xfailed: 2
     failures: []
+M9:
+  batch_id: "M9"
+  completed_tasks: ["M9.1", "M9.2", "M9.3", "M9.4", "M9.5", "M9.6"]
+  blocked_tasks:
+    - task_id: "M9.7"
+      reason: "Clean Windows 10/11 VM and real-audio acceptance could not run here; the release build requires Python 3.11 x64, but only Python 3.14 is installed."
+      required_task_ids: []
+  files_changed:
+    M9.1:
+      - file: "src/copilot/paths.py"
+        change_type: "created"
+        description: "Centralized source/frozen resource, user-data, log and model paths; copies defaults without overwriting user files."
+      - file: "src/copilot/config.py"
+        change_type: "modified"
+        description: "Loads the per-user default config and validates safe Hugging Face model references."
+      - file: "src/copilot/core.py"
+        change_type: "modified"
+        description: "Uses the stable default configuration location."
+      - file: "src/copilot/secrets.py"
+        change_type: "modified"
+        description: "Resolves the default .env beside the user configuration."
+      - file: "src/copilot/logging_utils.py"
+        change_type: "modified"
+        description: "Uses the centralized log path and follows the current stderr stream."
+      - file: "src/copilot/session.py"
+        change_type: "modified"
+        description: "Stores opted-in miss records in user data."
+      - file: "src/copilot/session_log.py"
+        change_type: "modified"
+        description: "Stores sessions under the configured user-data directory."
+      - file: "src/copilot/stt/usage.py"
+        change_type: "modified"
+        description: "Stores the Deepgram usage ledger in user data."
+      - file: "src/copilot/user_settings.py"
+        change_type: "modified"
+        description: "Stores UI settings in user data."
+      - file: ".gitignore"
+        change_type: "modified"
+        description: "Ignores generated source-run user data."
+      - file: "tests/test_paths_m9.py"
+        change_type: "created"
+        description: "Covers frozen paths, Unicode/space paths and non-overwriting defaults."
+    M9.2:
+      - file: "packaging/launcher.py"
+        change_type: "created"
+        description: "Adds the windowed PyInstaller entry point, early stream redirection and fatal-error reporting."
+      - file: "src/copilot/single_instance.py"
+        change_type: "created"
+        description: "Prevents duplicate Windows app instances with a named mutex."
+      - file: "src/copilot/diagnostics.py"
+        change_type: "modified"
+        description: "Keeps crash diagnostics delegated to the windowed launcher without duplicate dialogs."
+      - file: "src/copilot/ui/app.py"
+        change_type: "modified"
+        description: "Runs one-time setup and model provisioning before starting the existing overlay."
+      - file: "tests/test_logging_utils.py"
+        change_type: "modified"
+        description: "Verifies the console handler tracks changing stderr streams."
+    M9.3:
+      - file: "src/copilot/ui/first_run.py"
+        change_type: "created"
+        description: "Adds required Anthropic/optional Deepgram setup and cancellable model-download UI."
+      - file: "src/copilot/stt/model_download.py"
+        change_type: "created"
+        description: "Downloads pinned/default or commit-resolved models into an atomic staging directory."
+      - file: "src/copilot/stt/whisper_backend.py"
+        change_type: "modified"
+        description: "Loads frozen local models with local_files_only and reports missing models clearly."
+      - file: "tests/ui/test_first_run.py"
+        change_type: "created"
+        description: "Verifies required-key persistence and setup completion."
+      - file: "tests/stt/test_model_download.py"
+        change_type: "created"
+        description: "Verifies revision pinning, atomic publish, cancellation and safe model paths."
+    M9.4:
+      - file: "src/copilot/selftest.py"
+        change_type: "created"
+        description: "Checks packaged imports, resources, audio, VAD, Credential Manager and an available Whisper model."
+      - file: "src/copilot/__main__.py"
+        change_type: "modified"
+        description: "Adds --selftest and --version commands plus windowed configuration errors."
+    M9.5:
+      - file: "packaging/meeting_copilot.spec"
+        change_type: "created"
+        description: "Defines the one-folder, windowed, UPX-disabled PyInstaller bundle."
+      - file: "packaging/build.ps1"
+        change_type: "created"
+        description: "Builds in a fresh Python 3.11 venv, tests, scans, self-tests, zips and hashes the release."
+      - file: "packaging/version_info.txt"
+        change_type: "created"
+        description: "Adds Windows executable version metadata."
+      - file: "packaging/app.ico"
+        change_type: "created"
+        description: "Adds a Windows application icon."
+      - file: "requirements-build.txt"
+        change_type: "created"
+        description: "Pins PyInstaller and hooks-contrib."
+      - file: "README.md"
+        change_type: "modified"
+        description: "Documents portable install, SmartScreen, user data, self-test and build."
+    M9.6:
+      - file: "tests/test_paths_m9.py"
+        change_type: "created"
+        description: "Adds source and frozen path regression coverage."
+      - file: "tests/stt/test_model_download.py"
+        change_type: "created"
+        description: "Adds model download and cancellation regression coverage."
+      - file: "tests/ui/test_first_run.py"
+        change_type: "created"
+        description: "Adds first-run key setup regression coverage."
+  upstream_artifacts_consumed:
+    M9.1:
+      - artifact: "doc/spec/M9 Spec Windows 10 11 Packaging (EXE).md"
+        used_for: "Source/frozen paths, user-data migration and non-overwriting defaults."
+    M9.2:
+      - artifact: "doc/spec/M9 Spec Windows 10 11 Packaging (EXE).md"
+        used_for: "Windowed startup, diagnostics, single-instance behavior and existing overlay startup."
+    M9.3:
+      - artifact: "doc/spec/M9 Spec Windows 10 11 Packaging (EXE).md"
+        used_for: "Credential Manager setup, first-run model download, pinning and offline loading."
+    M9.4:
+      - artifact: "doc/spec/M9 Spec Windows 10 11 Packaging (EXE).md"
+        used_for: "The --selftest runtime checks and exit contract."
+    M9.5:
+      - artifact: "doc/spec/M9 Spec Windows 10 11 Packaging (EXE).md"
+        used_for: "One-folder PyInstaller output, release ZIP, version metadata, icon and README requirements."
+  evidence_mapping:
+    M9.1:
+      - upstream: "M9 spec#Paths"
+        output: "src/copilot/paths.py"
+        evidence: "Frozen-path and copy-once tests pass."
+    M9.3:
+      - upstream: "M9 spec#First run and model download"
+        output: "src/copilot/ui/first_run.py and src/copilot/stt/model_download.py"
+        evidence: "Focused first-run/model tests pass; self-test reports no failures."
+    M9.5:
+      - upstream: "M9 spec#Build files"
+        output: "packaging/meeting_copilot.spec and packaging/build.ps1"
+        evidence: "PowerShell parser and Python syntax checks pass; actual build requires Python 3.11 x64."
+  traceability:
+    - requirement: "M9 stable resources and writable per-user data"
+      plan_item: "Implementation step 2"
+      task: "M9.1"
+      files: ["src/copilot/paths.py", "src/copilot/config.py", "src/copilot/session_log.py", "src/copilot/stt/usage.py"]
+      status: "completed"
+    - requirement: "M9 windowed launch, diagnostics and single instance"
+      plan_item: "Implementation step 3"
+      task: "M9.2"
+      files: ["packaging/launcher.py", "src/copilot/diagnostics.py", "src/copilot/single_instance.py", "src/copilot/ui/app.py"]
+      status: "completed"
+    - requirement: "M9 first-run keys and atomic Whisper download"
+      plan_item: "Implementation step 5"
+      task: "M9.3"
+      files: ["src/copilot/ui/first_run.py", "src/copilot/stt/model_download.py", "src/copilot/stt/whisper_backend.py"]
+      status: "completed"
+    - requirement: "M9 EXE, portable ZIP and self-test"
+      plan_item: "Implementation steps 3-6"
+      task: "M9.4"
+      files: ["src/copilot/selftest.py", "src/copilot/__main__.py", "packaging/meeting_copilot.spec", "packaging/build.ps1"]
+      status: "completed"
+    - requirement: "M9 clean Windows machine and real-call acceptance"
+      plan_item: "Implementation step 7"
+      task: "M9.7"
+      files: []
+      status: "blocked"
+  protocol_violation: false
+  errors: []
+  warnings:
+    - severity: "MEDIUM"
+      message: "The EXE/ZIP build was not executed: only Python 3.14 is installed, while M9 requires Python 3.11 x64."
+    - severity: "MEDIUM"
+      message: "Clean Windows 10/11 VM and real-audio 30-minute acceptance remain unverified."
+  test_results:
+    M9.3:
+      command: "python -m pytest tests\\ui\\test_first_run.py tests\\test_paths_m9.py tests\\stt\\test_model_download.py tests\\test_logging_utils.py -q"
+      passed: 8
+      failed: 0
+      skipped: 0
+      failures: []
+    M9.4:
+      command: "python -m copilot --selftest"
+      passed: 1
+      failed: 0
+      skipped: 1
+      failures: []
+    M9.6:
+      command: "python -m pytest -q"
+      passed: 430
+      failed: 0
+      skipped: 1
+      xfailed: 2
+      failures: []
+    M9.7:
+      command: ".\\packaging\\build.ps1"
+      passed: 0
+      failed: 0
+      skipped: 1
+      failures: ["Build preflight stopped before creating a venv because Python 3.11 x64 is unavailable."]

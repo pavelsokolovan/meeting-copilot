@@ -7,6 +7,7 @@ from . import __version__
 from .config import AppConfig, load_config
 from .event_bus import EventBus
 from .logging_utils import setup_logging
+from .paths import config_path as default_config_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,10 +27,8 @@ def initialize_application(
     log_directory: str | Path | None = None,
 ) -> ApplicationFoundation:
     """Load configuration, configure logging, and create the core foundation."""
-    from .config import DEFAULT_CONFIG_PATH
-
     selected_config_path = (
-        Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+        Path(config_path) if config_path is not None else default_config_path()
     )
     config = load_config(selected_config_path)
     log_path = setup_logging(log_directory)

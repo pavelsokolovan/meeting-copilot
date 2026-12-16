@@ -12,10 +12,15 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ..events import ErrorEvent
 from ..manual import ManualAskController, SelectionState
+from ..paths import FROZEN, user_dir
 from ..runtime import CoreRuntime
+from ..secrets import get_anthropic_api_key
+from ..single_instance import acquire_single_instance
+from ..stt.model_download import is_model_downloaded
 from ..user_settings import UserSettingsStore
 from .bridge import QtEventBridge
 from .hotkeys import GlobalHotkeys
+from .first_run import FirstRunSetupDialog, ModelDownloadDialog
 from .overlay import OverlayWindow
 from .styles import APP_STYLE
 from .tray import TrayController
@@ -41,8 +46,40 @@ def run_overlay(foundation) -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(APP_STYLE)
     qInstallMessageHandler(_qt_message_handler)
+    instance = acquire_single_instance()
+    if instance is None:
+        QMessageBox.information(
+            None,
+            "Meeting Copilot",
+            "Meeting Copilot is already running.",
+        )
+        return 0
 
     store = UserSettingsStore()
+    store.load(foundation.event_bus)
+    config = store.merged_config(foundation.config, foundation.event_bus)
+
+    setup_complete = user_dir() / "first-run-complete"
+    if FROZEN and (
+        not setup_complete.is_file()
+        or not get_anthropic_api_key(foundation.config_path)
+    ):
+        setup = FirstRunSetupDialog(str(foundation.config_path))
+        if setup.exec() != setup.DialogCode.Accepted:
+            instance.close()
+            return 0
+
+    if FROZEN and not is_model_downloaded(config.stt.local.model):
+        dialog = ModelDownloadDialog(config.stt.local.model)
+        dialog.exec()
+        if not is_model_downloaded(config.stt.local.model):
+            QMessageBox.information(
+                None,
+                "Local transcription unavailable",
+                "The local Whisper model is not installed. Deepgram can still "
+                "transcribe audio; local transcription will be retried next time.",
+            )
+
     _logger.info("UI startup phase=create_runtime")
     runtime = CoreRuntime(
         foundation.config,
@@ -51,8 +88,6 @@ def run_overlay(foundation) -> int:
     )
     bridge = QtEventBridge(foundation.event_bus, runtime)
     _logger.info("UI startup phase=load_settings")
-    store.load(foundation.event_bus)
-    config = store.merged_config(foundation.config, foundation.event_bus)
     runtime.config = config
     if not runtime.start_thread():
         QMessageBox.critical(
@@ -61,6 +96,7 @@ def run_overlay(foundation) -> int:
             "The core event loop could not be started.",
         )
         bridge.close()
+        instance.close()
         return 2
     _logger.info("UI startup phase=create_window")
 
@@ -253,7 +289,9 @@ def run_overlay(foundation) -> int:
     if not getattr(window, "demo_mode", False):
         window.show_notes_card()
     app.aboutToQuit.connect(quit_app)
-    return app.exec()
+    result = app.exec()
+    instance.close()
+    return result
 
 
 def _track_future(future, *, bus, no_result: str | None = None) -> None:

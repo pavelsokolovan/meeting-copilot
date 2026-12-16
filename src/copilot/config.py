@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from .paths import config_path as default_config_path
+
 
 class ConfigError(Exception):
     """An actionable configuration loading or validation error."""
@@ -34,6 +36,18 @@ class LocalSttSettings(BaseModel):
     cpu_threads: int = Field(gt=0, le=256)
     vad_silence_ms: int = Field(gt=0, le=60000)
     max_utterance_s: float = Field(gt=0, le=3600)
+
+    @field_validator("model")
+    @classmethod
+    def validate_model_reference(cls, value: str) -> str:
+        parts = value.split("/")
+        if (
+            len(parts) > 2
+            or any(part in {"", ".", ".."} for part in parts)
+            or any(not re.fullmatch(r"[A-Za-z0-9._-]+", part) for part in parts)
+        ):
+            raise ValueError("model must be a model name or Hugging Face repository ID")
+        return value
 
 
 class SttSettings(BaseModel):
@@ -247,12 +261,12 @@ class AppConfig(BaseModel):
         return self
 
 
-DEFAULT_CONFIG_PATH = Path("config.toml")
+DEFAULT_CONFIG_PATH = default_config_path()
 
 
 def load_config(path: str | Path | None = None) -> AppConfig:
     """Load and validate an application TOML configuration file."""
-    config_path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
+    config_path = Path(path) if path is not None else default_config_path()
     if not config_path.is_file():
         raise ConfigError(f"Configuration file not found: {config_path}")
 

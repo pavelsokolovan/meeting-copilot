@@ -227,6 +227,10 @@ __marimo__/
 .venv/
 venv/
 logs/
+sessions/
+ui-settings.json
+deepgram-usage.json
+first-run-complete
 *.log
 local/
 recordings/

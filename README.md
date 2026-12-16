@@ -12,7 +12,36 @@ Deepgram and answers/context to Anthropic. Transcript text is never written to
 session logs unless **Save transcript log** is enabled. Session notes and document
 contents are never written to session log files.
 
-## Requirements
+## Portable Windows release
+
+The Windows x64 release ZIP runs on Windows 10 22H2 and Windows 11 without
+Python or a terminal:
+
+1. Unzip the folder and double-click `MeetingCopilot.exe`.
+2. Enter the Anthropic API key once. A Deepgram key is optional. Keys are saved
+   in Windows Credential Manager.
+3. Allow the one-time Whisper model download if you want local transcription.
+   The model is saved under `%LOCALAPPDATA%\MeetingCopilot\models` and is not
+   included in the ZIP.
+   If you cancel or the download fails, Deepgram remains available when
+   configured; the app offers the download again next time.
+
+The default `small` model uses a fixed Hugging Face revision. If another model
+is configured, its revision is resolved once at download time and recorded
+alongside the downloaded model.
+
+The ZIP is unsigned. If SmartScreen warns, choose **More info → Run anyway**
+only when you trust the release source. Windows Smart App Control may block
+unsigned applications without offering an override. The portable app stores
+configuration, prompts and session data under `%APPDATA%\MeetingCopilot`, and
+logs and the model under `%LOCALAPPDATA%\MeetingCopilot`; replacing the app
+folder therefore preserves user data. Do not remove those data folders when
+updating.
+
+Run `MeetingCopilot.exe --selftest` to check bundled resources and runtime
+dependencies. Results are written to `%LOCALAPPDATA%\MeetingCopilot\logs\selftest.log`.
+
+## Run from source
 
 - Windows 10 x64
 - Python 3.11 or later
@@ -64,8 +93,9 @@ process_priority = "below_normal"
 
 ## Logs and data
 
-Session logs are stored under
-`%LOCALAPPDATA%\MeetingCopilot\sessions\YYYYMMDD-HHMMSS.jsonl`.
+Packaged session logs are stored under
+`%APPDATA%\MeetingCopilot\sessions\YYYYMMDD-HHMMSS.jsonl`. Source runs store
+them under `sessions\` in the repository.
 Use **Open logs folder** from the overlay menu or export a log:
 
 ```powershell
@@ -105,3 +135,15 @@ python tools/soak.py --pid <pid> --seconds 3600 --output soak.csv
 ```
 
 Manual test checklists and soak-run evidence belong in `doc/testing.md`.
+
+## Build the Windows release
+
+Build on Windows x64 with Python 3.11 and internet access:
+
+```powershell
+.\packaging\build.ps1
+```
+
+The script creates an isolated build environment, runs the test suite, builds
+the one-folder windowed application, runs its self-test, checks the bundle for
+personal data, and writes a ZIP plus SHA-256 file under `dist\`.

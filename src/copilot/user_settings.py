@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from .config import AppConfig
 from .event_bus import EventBus
 from .events import ErrorEvent
+from .paths import user_dir
 
 
 _OVERRIDE_FIELDS = {
@@ -29,10 +30,7 @@ _LAYOUT_FIELDS = {"answer_height"}
 
 
 def default_user_settings_path() -> Path:
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        return Path(local_app_data) / "MeetingCopilot" / "ui-settings.json"
-    return Path.home() / ".local" / "share" / "MeetingCopilot" / "ui-settings.json"
+    return user_dir() / "ui-settings.json"
 
 
 class UserSettingsStore:

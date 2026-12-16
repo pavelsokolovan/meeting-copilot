@@ -1,19 +1,27 @@
 """Standard-library application logging configuration."""
 
 import logging
-import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+import sys
+
+from .paths import log_dir
 
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 
+class _CurrentStderrHandler(logging.StreamHandler):
+    def emit(self, record: logging.LogRecord) -> None:
+        stream = sys.stderr
+        if stream is None:
+            return
+        self.stream = stream
+        super().emit(record)
+
+
 def default_log_directory() -> Path:
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        return Path(local_app_data) / "MeetingCopilot" / "logs"
-    return Path.home() / ".meeting-copilot" / "logs"
+    return log_dir()
 
 
 def setup_logging(log_directory: str | Path | None = None) -> Path:
@@ -37,7 +45,7 @@ def setup_logging(log_directory: str | Path | None = None) -> Path:
 
     formatter = logging.Formatter(LOG_FORMAT)
 
-    console = logging.StreamHandler()
+    console = _CurrentStderrHandler()
     console.setFormatter(formatter)
     console._meeting_copilot_handler = True
     logger.addHandler(console)

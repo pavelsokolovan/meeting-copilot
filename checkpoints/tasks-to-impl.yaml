@@ -60,3 +60,252 @@ validation:
   warnings:
     - "Hardware soak and real-audio acceptance remain pending."
   blocking_issues: []
+M9:
+  metadata:
+    generated: "2026-12-15"
+    source_tasks: "doc/spec/M9 Spec Windows 10 11 Packaging (EXE).md"
+    last_updated: "2026-12-15"
+  summary:
+    total_tasks: 7
+    completed_tasks: 6
+    in_progress_tasks: 0
+    pending_tasks: 0
+    blocked_tasks: 1
+    completion_percentage: 85.7
+  tasks:
+    - task_id: "M9.1"
+      description: "Centralize resources and writable per-user paths."
+      status: "completed"
+      implementation:
+        files_changed:
+          - file: "src/copilot/paths.py"
+            changes:
+              - change_type: "created"
+                description: "Added source/frozen paths and copy-once config/prompt setup."
+          - file: "src/copilot/config.py"
+            changes:
+              - change_type: "modified"
+                description: "Load config from the resolved user-data directory."
+          - file: "src/copilot/session_log.py"
+            changes:
+              - change_type: "modified"
+                description: "Route sessions through the user-data path helper."
+          - file: "src/copilot/stt/usage.py"
+            changes:
+              - change_type: "modified"
+                description: "Route usage accounting through the user-data path helper."
+      verification:
+        build_passed: null
+        test_results:
+          command: "python -m pytest -q"
+          passed: 430
+          failed: 0
+          skipped: 1
+          failures: []
+        notes: "Frozen path and non-overwrite tests pass."
+      upstream_trace:
+        plan_item: "Implementation step 2"
+        requirements: ["M9 Paths", "M9 Acceptance: preserve user data"]
+        full_trace: "M9 Paths -> Implementation step 2 -> M9.1 -> src/copilot/paths.py"
+    - task_id: "M9.2"
+      description: "Add windowed startup, diagnostics and single-instance protection."
+      status: "completed"
+      implementation:
+        files_changed:
+          - file: "packaging/launcher.py"
+            changes:
+              - change_type: "created"
+                description: "Redirected streams before application imports and added fatal-error reporting."
+          - file: "src/copilot/single_instance.py"
+            changes:
+              - change_type: "created"
+                description: "Added a Windows named mutex."
+          - file: "src/copilot/ui/app.py"
+            changes:
+              - change_type: "modified"
+                description: "Applied the single-instance guard before setup and overlay startup."
+      verification:
+        build_passed: null
+        test_results:
+          command: "python -m pytest -q"
+          passed: 430
+          failed: 0
+          skipped: 1
+          failures: []
+        notes: "PowerShell packaging script syntax and Python compilation pass."
+      upstream_trace:
+        plan_item: "Implementation step 3"
+        requirements: ["M9 Windowed mode safety", "M9 single instance"]
+        full_trace: "M9 windowed launch -> Implementation step 3 -> M9.2 -> packaging/launcher.py"
+    - task_id: "M9.3"
+      description: "Implement first-run credentials and cancellable model provisioning."
+      status: "completed"
+      implementation:
+        files_changed:
+          - file: "src/copilot/ui/first_run.py"
+            changes:
+              - change_type: "created"
+                description: "Added required Anthropic and optional Deepgram setup plus download progress/retry/cancel."
+          - file: "src/copilot/stt/model_download.py"
+            changes:
+              - change_type: "created"
+                description: "Added revision-pinned staging downloads and atomic publication."
+          - file: "src/copilot/stt/whisper_backend.py"
+            changes:
+              - change_type: "modified"
+                description: "Load frozen models locally only."
+      verification:
+        build_passed: null
+        test_results:
+          command: "python -m pytest tests\\ui\\test_first_run.py tests\\stt\\test_model_download.py -q"
+          passed: 4
+          failed: 0
+          skipped: 0
+          failures: []
+        notes: "Default small revision is fixed; alternate repositories resolve an immutable commit."
+      upstream_trace:
+        plan_item: "Implementation step 5"
+        requirements: ["M9 First run", "M9 Model download and bundled dependencies"]
+        full_trace: "M9 first-run flow -> Implementation step 5 -> M9.3 -> src/copilot/ui/first_run.py"
+    - task_id: "M9.4"
+      description: "Add self-test and executable version reporting."
+      status: "completed"
+      implementation:
+        files_changed:
+          - file: "src/copilot/selftest.py"
+            changes:
+              - change_type: "created"
+                description: "Checks imports, resources, audio, VAD, keyring and local Whisper when available."
+          - file: "src/copilot/__main__.py"
+            changes:
+              - change_type: "modified"
+                description: "Added --selftest and --version."
+      verification:
+        build_passed: null
+        test_results:
+          command: "python -m copilot --selftest"
+          passed: 1
+          failed: 0
+          skipped: 1
+          failures: []
+        notes: "Runtime self-test passed; Whisper loading skipped because no model is installed."
+      upstream_trace:
+        plan_item: "Implementation step 3"
+        requirements: ["M9 Command line"]
+        full_trace: "M9 self-test -> Implementation step 3 -> M9.4 -> src/copilot/selftest.py"
+    - task_id: "M9.5"
+      description: "Create pinned one-folder build configuration and release documentation."
+      status: "completed"
+      implementation:
+        files_changed:
+          - file: "packaging/meeting_copilot.spec"
+            changes:
+              - change_type: "created"
+                description: "Configured windowed one-folder collection without UPX."
+          - file: "packaging/build.ps1"
+            changes:
+              - change_type: "created"
+                description: "Added clean venv, tests, bundle scan, self-test, ZIP and SHA-256."
+          - file: "requirements-build.txt"
+            changes:
+              - change_type: "created"
+                description: "Pinned PyInstaller and hooks-contrib."
+          - file: "README.md"
+            changes:
+              - change_type: "modified"
+                description: "Documented portable release, SmartScreen, storage and build."
+      verification:
+        build_passed: null
+        test_results:
+          command: ".\\packaging\\build.ps1"
+          passed: 0
+          failed: 0
+          skipped: 1
+          failures: []
+        notes: "EXE/ZIP creation was blocked by the missing Python 3.11 x64 runtime."
+      upstream_trace:
+        plan_item: "Implementation step 6"
+        requirements: ["M9 Build files", "M9 Acceptance: portable ZIP"]
+        full_trace: "M9 build packaging -> Implementation step 6 -> M9.5 -> packaging/meeting_copilot.spec"
+    - task_id: "M9.6"
+      description: "Add regression tests and update implementation documentation."
+      status: "completed"
+      implementation:
+        files_changed:
+          - file: "tests/test_paths_m9.py"
+            changes:
+              - change_type: "created"
+                description: "Covers source/frozen paths and preserving user-edited defaults."
+          - file: "tests/stt/test_model_download.py"
+            changes:
+              - change_type: "created"
+                description: "Covers pinning, staging, cancellation and safe model names."
+          - file: "tests/ui/test_first_run.py"
+            changes:
+              - change_type: "created"
+                description: "Covers required key setup and completion marker."
+          - file: "tests/test_logging_utils.py"
+            changes:
+              - change_type: "modified"
+                description: "Covers stderr stream replacement during test capture."
+      verification:
+        build_passed: null
+        test_results:
+          command: "python -m pytest -q"
+          passed: 430
+          failed: 0
+          skipped: 1
+          xfailed: 2
+          failures: []
+        notes: "Full regression suite passed."
+      upstream_trace:
+        plan_item: "Implementation steps 2-6"
+        requirements: ["M9 Acceptance criteria"]
+        full_trace: "M9 acceptance criteria -> Implementation steps 2-6 -> M9.6 -> focused tests"
+    - task_id: "M9.7"
+      description: "Validate the release on clean Windows 10/11 machines and real audio."
+      status: "blocked"
+      implementation:
+        files_changed: []
+      verification:
+        build_passed: false
+        test_results:
+          command: ".\\packaging\\build.ps1"
+          passed: 0
+          failed: 0
+          skipped: 1
+          failures: []
+        notes: "Only Python 3.14 is installed; M9 requires Python 3.11 x64 and clean Windows VMs/audio hardware."
+      upstream_trace:
+        plan_item: "Implementation step 7"
+        requirements: ["M9 Acceptance criteria"]
+        full_trace: "M9 clean-machine tests -> Implementation step 7 -> M9.7 -> blocked by validation environment"
+  pending_tasks:
+    - task_id: "M9.7"
+      description: "Build and test the ZIP on clean Windows 10/11 x64 machines with real audio."
+      blocked_by: ["Python 3.11 x64 runtime", "Clean Windows 10/11 VMs", "Audio test device and consent"]
+      priority: "P1"
+  untracked_changes: []
+  traceability_chain:
+    - chain_id: "TRACE-M9"
+      requirement: "M9 Windows 10/11 portable EXE packaging"
+      plan_phase: "Packaging"
+      plan_item: "Implementation steps 1-7"
+      tasks: ["M9.1", "M9.2", "M9.3", "M9.4", "M9.5", "M9.6", "M9.7"]
+      files:
+        - "src/copilot/paths.py"
+        - "src/copilot/stt/model_download.py"
+        - "src/copilot/ui/first_run.py"
+        - "src/copilot/selftest.py"
+        - "packaging/meeting_copilot.spec"
+        - "packaging/build.ps1"
+        - "README.md"
+      status: "partial"
+  validation:
+    passed: false
+    errors: []
+    warnings:
+      - "The release build cannot run until Python 3.11 x64 is available."
+      - "Clean-machine and real-audio acceptance remains pending."
+    blocking_issues:
+      - "M9.7 requires a Python 3.11 x64 build host and Windows 10/11 test environments."

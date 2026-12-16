@@ -39,6 +39,7 @@ from .stt.pump import pump_audio
 from .vad import frame_rms
 from .session_log import SessionLog
 from .metrics import MetricsCollector
+from .paths import user_dir
 
 
 _logger = logging.getLogger("copilot.session")
@@ -229,7 +230,7 @@ class ListeningSession:
             self.aggregator.start()
             self.miss_recorder = MissRecorder(
                 self.bus,
-                Path(self.config_path).resolve().parent / "local" / "misses.jsonl",
+                user_dir() / "local" / "misses.jsonl",
                 enabled=self.config.detect.record_misses,
                 transcript_logging_allowed=self.config.privacy.allow_transcript_logging,
             )
