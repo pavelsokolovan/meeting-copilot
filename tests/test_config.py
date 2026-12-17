@@ -51,7 +51,7 @@ def test_valid_config_loads(tmp_path):
 
     assert config.audio.sample_rate == 16000
     assert config.stt.language == "pl"
-    assert config.stt.auto_detect_language is False
+    assert config.stt.auto_detect_language is True
     assert config.llm.mode == "sales"
 
 
@@ -71,6 +71,14 @@ def test_missing_llm_mode_defaults_to_meeting_copilot(tmp_path):
 
     assert load_config(write_config(tmp_path, text)).llm.mode == "meeting_copilot"
 
+
+def test_auto_detect_language_can_be_disabled(tmp_path):
+    text = VALID_CONFIG.replace(
+        'language = "pl"\n',
+        'language = "pl"\nauto_detect_language = false\n',
+    )
+
+    assert load_config(write_config(tmp_path, text)).stt.auto_detect_language is False
 
 
 @pytest.mark.parametrize(

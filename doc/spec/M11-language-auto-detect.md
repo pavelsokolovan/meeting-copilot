@@ -24,7 +24,7 @@ A Settings flag chooses between:
 
 | # | Decision |
 |---|---|
-| D1 | New flag `stt.auto_detect_language`, default `false`. No `"auto"` value in `stt.language` |
+| D1 | New flag `stt.auto_detect_language`, default `true`. No `"auto"` value in `stt.language` |
 | D2 | `stt.language` always holds a real language. In auto mode it is the **fallback** until something is detected |
 | D3 | Every transcript event and turn carries one of `pl/en/ru/uk`, never `auto` or another code |
 | D4 | An unsupported or missing detection keeps the last detected language |
@@ -33,8 +33,8 @@ A Settings flag chooses between:
 
 ## 3. Configuration and settings
 
-- `config.py`, `SttSettings`: `auto_detect_language: bool = False`.
-- `config.toml`, `[stt]`: `auto_detect_language = false`.
+- `config.py`, `SttSettings`: `auto_detect_language: bool = True`.
+- `config.toml`, `[stt]`: `auto_detect_language = true`.
 - `user_settings.py`: add `auto_detect_language` to `_OVERRIDE_FIELDS["stt"]`. Without this, saving fails validation.
 - `ui/settings_dialog.py`:
   - Checkbox **Auto-detect spoken language** above the language combo.

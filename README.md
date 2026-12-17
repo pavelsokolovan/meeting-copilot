@@ -82,10 +82,11 @@ Settings apply either immediately or on the next Start/restart; the dialog state
 when a restart is required. `config.toml` controls audio, STT, detection, LLM,
 UI, privacy and process priority.
 
-Spoken language can be selected manually or detected per utterance. Enable
-**Auto-detect spoken language** in Settings to support Polish, English,
-Russian, and Ukrainian in the same session; the selected language remains the
-fallback for uncertain or unsupported detections.
+Spoken language is detected per utterance by default, supporting Polish,
+English, Russian, and Ukrainian in the same session. Disable
+**Auto-detect spoken language** in Settings to use a fixed language; when
+auto-detection is enabled, the selected language remains the fallback for
+uncertain or unsupported detections.
 
 ```toml
 [privacy]
