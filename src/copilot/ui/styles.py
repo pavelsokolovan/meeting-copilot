@@ -28,6 +28,8 @@ QListWidget#transcriptList::item {{ border: 0; padding: 0; }}
 TurnRowWidget {{ background: transparent; border: 0; border-radius: 8px; }}
 TurnRowWidget:hover {{ background: {SURFACE}; }}
 TurnRowWidget[row_status="answering"] {{ background: {SURFACE}; border-left: 3px solid {PRIMARY}; }}
+TurnRowWidget[speaker="ME"] {{ background: #253247; border-left: 3px solid {PRIMARY}; }}
+TurnRowWidget[speaker="ME"] QLabel#turnText {{ color: {PRIMARY}; }}
 TurnRowWidget[row_status="aborted"], TurnRowWidget[row_status="superseded"] {{
   color: {MUTED};
 }}
@@ -64,6 +66,16 @@ QPushButton:disabled {{ color: {MUTED}; background: {WINDOW}; }}
 QPushButton#primaryButton, QPushButton#askButton {{
   background: {PRIMARY}; color: {PRIMARY_TEXT}; font-weight: bold;
 }}
+QPushButton[recording="true"] {{ background: {DANGER}; color: {WINDOW}; font-weight: bold; }}
+QFrame#footer QPushButton {{
+  min-height: 24px; max-height: 24px; padding-top: 6px; padding-bottom: 6px;
+}}
+QFrame#footer QPushButton#micButton {{
+  background: transparent; border: 0; border-radius: 8px;
+  min-height: 36px; max-height: 36px; padding: 0;
+}}
+QPushButton#micButton:hover, QPushButton#micButton:pressed,
+QPushButton#micButton:disabled {{ background: transparent; }}
 QPushButton#iconButton {{
   background: transparent; color: {MUTED}; min-width: 28px;
   min-height: 24px; padding: 0;

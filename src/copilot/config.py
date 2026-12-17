@@ -25,7 +25,16 @@ class AudioSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     output_device: str = Field(min_length=1)
+    input_device: str = Field(default="default", min_length=1)
     sample_rate: int = Field(gt=0, le=192000)
+
+
+class VoiceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_record_s: float = Field(default=60, gt=0, le=3600)
+    min_record_s: float = Field(default=0.3, gt=0, le=3600)
+    tail_ms: int = Field(default=300, ge=0, le=10000)
 
 
 class LocalSttSettings(BaseModel):
@@ -231,6 +240,7 @@ class AppConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     audio: AudioSettings
+    voice: VoiceSettings = Field(default_factory=VoiceSettings)
     stt: SttSettings
     detect: DetectSettings
     llm: LlmSettings

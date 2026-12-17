@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 from time import perf_counter
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -438,7 +438,7 @@ class OverlayWindow(QMainWindow):
     def _build_ui_redesign(self) -> None:
         central = QWidget()
         root = QVBoxLayout(central)
-        root.setContentsMargins(10, 8, 10, 2)
+        root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(6)
 
         self.header = DraggableHeader(self)
@@ -588,6 +588,7 @@ class OverlayWindow(QMainWindow):
         self.type_button = self.footer.type_button
         self.start_button = self.footer.start_button
         self.pause_button = self.footer.pause_button
+        self.mic_button = self.footer.mic_button
         self.stop_listening_button = self.footer.stop_listening_button
         self.ask_last_button.setToolTip(self._hotkey_tooltip(
             "Ask the last line.", self.config.hotkeys.ask_last_one
@@ -621,6 +622,8 @@ class OverlayWindow(QMainWindow):
         self.type_button.clicked.connect(lambda: self.open_input())
         self.start_button.clicked.connect(self.request_start)
         self.pause_button.clicked.connect(self._toggle_pause)
+        self.mic_button.hold_started.connect(self._start_voice)
+        self.mic_button.hold_ended.connect(self._stop_voice)
         self.stop_listening_button.clicked.connect(self._toggle_listening)
         self.shorter_button.clicked.connect(lambda: self.manual_controller.regenerate("shorter", self.view_model.state.selected_question_id))
         self.longer_button.clicked.connect(lambda: self.manual_controller.regenerate("longer", self.view_model.state.selected_question_id))
@@ -763,6 +766,16 @@ class OverlayWindow(QMainWindow):
         self.runtime.start_listening()
         self._start_timeout_timer.start()
 
+    def _start_voice(self) -> None:
+        start_voice = getattr(self.runtime, "start_voice", None)
+        if start_voice is not None:
+            start_voice()
+
+    def _stop_voice(self) -> None:
+        stop_voice = getattr(self.runtime, "stop_voice", None)
+        if stop_voice is not None:
+            stop_voice()
+
     def _cancel_stuck_start(self) -> None:
         self.runtime.event_bus.publish(
             ErrorEvent(
@@ -785,6 +798,7 @@ class OverlayWindow(QMainWindow):
             )
             return
         if self.view_model.state.session_state in {"listening", "paused"}:
+            self.mic_button.end_hold()
             self._run_future(
                 self.runtime.stop_listening(),
                 no_result="No listening session is active.",
@@ -803,6 +817,7 @@ class OverlayWindow(QMainWindow):
             QMessageBox.StandardButton.No,
         )
         if choice == QMessageBox.StandardButton.Yes:
+            self.mic_button.end_hold()
             self._run_future(
                 self.runtime.clear_session(),
                 no_result="The session could not be cleared.",
@@ -1010,16 +1025,26 @@ class OverlayWindow(QMainWindow):
     def _on_partial(self, event) -> None:
         self.view_model.apply(event)
         self._partial_pending = event.text
-        self.partial_label.setText(event.text)
-        self.partial_label.setVisible(bool(event.text))
+        self._render_live_transcript()
         if not self._partial_timer.isActive():
             self._partial_timer.start()
 
     def _render_partial_coalesced(self) -> None:
         if self._partial_pending is not None:
-            self.partial_label.setText(self._partial_pending)
-            self.partial_label.setVisible(bool(self._partial_pending))
             self._partial_pending = None
+            self._render_live_transcript()
+
+    def _render_live_transcript(self) -> None:
+        state = self.view_model.state
+        text = state.partial
+        if state.voice_state == "recording":
+            text = "● Recording your voice, release to finish"
+        elif state.voice_state == "transcribing":
+            text = "Transcribing your reply…"
+        elif state.voice_notice:
+            text = state.voice_notice
+        self.partial_label.setText(text)
+        self.partial_label.setVisible(bool(text))
 
     def _on_final(self, event) -> None:
         self.view_model.apply(event)
@@ -1090,6 +1115,12 @@ class OverlayWindow(QMainWindow):
         self._render()
 
     def _on_status(self, event, backend) -> None:
+        if event.component == "session" and event.state in {
+            "stopping",
+            "idle",
+            "error",
+        }:
+            self.mic_button.end_hold()
         if event.component == "session" and event.state == "starting":
             self._session_clock_start = datetime.now().astimezone()
             self.heard.set_clock_start(self._session_clock_start)
@@ -1102,6 +1133,8 @@ class OverlayWindow(QMainWindow):
         self._render()
 
     def _on_error(self, event) -> None:
+        if event.component == "session":
+            self.mic_button.end_hold()
         self.view_model.apply(event)
         self._render()
 
@@ -1200,10 +1233,16 @@ class OverlayWindow(QMainWindow):
                 source_turn_ids = selection.source_turn_ids
                 self.input_language.setCurrentText(selection.lang)
             elif self.view_model.turn_list.rows:
-                latest = self.view_model.turn_list.rows[-1]
-                text = latest.text
-                source_turn_ids = (latest.turn_id,)
-                self.input_language.setCurrentText(latest.lang)
+                latest = next(
+                    iter(reversed(self.view_model.turn_list.rows)),
+                    None,
+                )
+                if latest is not None:
+                    text = latest.text
+                    source_turn_ids = (latest.turn_id,)
+                    self.input_language.setCurrentText(latest.lang)
+                else:
+                    text = ""
             else:
                 text = ""
         else:
@@ -1332,6 +1371,7 @@ class OverlayWindow(QMainWindow):
                 row.reason,
                 row.t_start,
                 row.t_end,
+                row.speaker,
             )
             for row in rows
         )
@@ -1350,8 +1390,7 @@ class OverlayWindow(QMainWindow):
             widget.setFont(self.font())
             widget.text_label.setFont(self.font())
             widget.ask_button.setEnabled(state.llm_enabled)
-        self.partial_label.setText(state.partial)
-        self.partial_label.setVisible(bool(state.partial))
+        self._render_live_transcript()
         self.answer_card.set_state(state)
         self._update_new_turns_button()
         self.ask_selection_button.setVisible(
@@ -1369,6 +1408,7 @@ class OverlayWindow(QMainWindow):
             self.start_button.setEnabled(False)
             self.pause_button.setEnabled(False)
             self.stop_listening_button.setEnabled(False)
+            self.mic_button.setEnabled(False)
             if not state.error:
                 self.banner.setText("Demo preview — no audio or STT session is active.")
                 self.banner.setToolTip("")
@@ -1381,11 +1421,10 @@ class OverlayWindow(QMainWindow):
         self._render()
 
     def _default_typed_language(self) -> str:
-        if (
-            self.config.stt.auto_detect_language
-            and self.view_model.turn_list.rows
-        ):
-            return self.view_model.turn_list.rows[-1].lang
+        if self.config.stt.auto_detect_language:
+            latest = next(iter(reversed(self.view_model.turn_list.rows)), None)
+            if latest is not None:
+                return latest.lang
         return self.config.stt.language
 
     def _language_for_turn_ids(self, turn_ids: tuple[int, ...]) -> str:
@@ -1464,6 +1503,20 @@ class OverlayWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         event.ignore()
         self.hide()
+
+    def hideEvent(self, event) -> None:
+        if hasattr(self, "mic_button"):
+            self.mic_button.end_hold()
+        super().hideEvent(event)
+
+    def changeEvent(self, event) -> None:
+        if (
+            event.type() == QEvent.Type.ActivationChange
+            and not self.isActiveWindow()
+            and hasattr(self, "mic_button")
+        ):
+            self.mic_button.end_hold()
+        super().changeEvent(event)
 
 
 class TranscriptBrowser(QTextBrowser):

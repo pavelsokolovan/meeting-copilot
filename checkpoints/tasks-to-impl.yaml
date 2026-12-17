@@ -363,3 +363,62 @@ M11:
     failed_tests: 0
     skipped_tests: 1
     xfailed_tests: 2
+M12:
+  metadata:
+    generated: "2026-12-17"
+    source_tasks: "doc/spec/M12-push-to-talk.md"
+    last_updated: "2026-12-17"
+  summary:
+    total_tasks: 7
+    completed_tasks: 7
+    in_progress_tasks: 0
+    pending_tasks: 0
+    blocked_tasks: 0
+    completion_percentage: 100.0
+  tasks:
+    - task_id: "M12.1"
+      description: "Add microphone, voice and context configuration."
+      status: "completed"
+      files: ["config.toml", "src/copilot/config.py"]
+    - task_id: "M12.2"
+      description: "Implement WASAPI microphone discovery and in-memory capture."
+      status: "completed"
+      files: ["src/copilot/audio/devices.py", "src/copilot/audio/mic.py", "tools/record_mic.py"]
+    - task_id: "M12.3"
+      description: "Implement Deepgram and Whisper one-shot clip transcription."
+      status: "completed"
+      files: ["src/copilot/stt/deepgram_clip.py", "src/copilot/stt/manager.py", "src/copilot/stt/whisper_backend.py"]
+    - task_id: "M12.4"
+      description: "Add generation-safe voice control and reserved ME turns."
+      status: "completed"
+      files: ["src/copilot/voice.py", "src/copilot/detect/pipeline.py"]
+    - task_id: "M12.5"
+      description: "Wire voice commands and shutdown order into sessions."
+      status: "completed"
+      files: ["src/copilot/session.py", "src/copilot/runtime.py", "src/copilot/events.py"]
+    - task_id: "M12.6"
+      description: "Add footer hold button, voice live line and ME row styling."
+      status: "completed"
+      files: ["src/copilot/ui/footer.py", "src/copilot/ui/overlay.py", "src/copilot/ui/transcript.py", "src/copilot/ui/viewmodel.py", "src/copilot/ui/styles.py"]
+    - task_id: "M12.7"
+      description: "Document privacy and add regression coverage."
+      status: "completed"
+      files: ["README.md", "prompts/", "tests/"]
+  traceability_chain:
+    - chain_id: "TRACE-M12"
+      requirement: "M12 Push-to-Talk"
+      plan_phase: "Implementation"
+      plan_item: "M12 sections 1-12"
+      tasks: ["M12.1", "M12.2", "M12.3", "M12.4", "M12.5", "M12.6", "M12.7"]
+      status: "complete"
+  validation:
+    passed: true
+    errors: []
+    warnings:
+      - "Real microphone, Bluetooth headset and Deepgram acceptance is hardware-dependent."
+    blocking_issues: []
+    command: "python -m pytest -q"
+    passed_tests: 467
+    failed_tests: 0
+    skipped_tests: 1
+    xfailed_tests: 2

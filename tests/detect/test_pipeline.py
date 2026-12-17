@@ -161,6 +161,84 @@ async def test_non_question_waits_for_window_and_close_flushes_pending_turn():
 
 
 @pytest.mark.asyncio
+async def test_user_turn_keeps_reserved_order_and_never_detects():
+    aggregator, bus, context, clock, scheduler, questions, _, _ = create_aggregator()
+    committed = []
+    bus.subscribe(TurnCommitted, committed.append)
+    bus.publish(final("Their pending line", 0, 1))
+    turn_id, t_start = aggregator.reserve_user_turn()
+    bus.publish(final("Their later line", 1, 2))
+    aggregator.commit_user_turn(turn_id, "My reply", "en", t_start, t_start + 0.5)
+    scheduler.advance(1.5)
+
+    assert questions == []
+    assert [(turn.turn_id, turn.speaker) for turn in context.history_before(10)] == [
+        (1, "THEM"),
+        (2, "ME"),
+        (3, "THEM"),
+    ]
+    assert [(turn.turn_id, turn.speaker) for turn in committed] == [
+        (1, "THEM"),
+        (2, "ME"),
+        (3, "THEM"),
+    ]
+    aggregator.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_and_voice_timestamps_are_relative_to_session_start():
+    aggregator, _, _, clock, _, _, _, _ = create_aggregator()
+    aggregator._origin = 100.0
+    clock.value = 125.0
+    turn_id, t_start = aggregator.reserve_user_turn()
+    aggregator.commit_user_turn(turn_id, "My reply", "en", t_start, t_start + 1)
+    aggregator.ask_text("Typed question", "en")
+
+    voice = aggregator._turns[-2]
+    manual = aggregator._turns[-1]
+    assert voice.t_start == 25.0
+    assert manual.t_start == 25.0
+    aggregator.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_ask_actions_include_reserved_voice_turns():
+    aggregator, bus, context, _, _, questions, _, _ = create_aggregator()
+    first_id, first_start = aggregator.reserve_user_turn()
+    aggregator.commit_user_turn(
+        first_id,
+        "I can confirm the launch date",
+        "en",
+        first_start,
+        first_start + 1,
+    )
+    second_id, second_start = aggregator.reserve_user_turn()
+    aggregator.commit_user_turn(
+        second_id,
+        "Please summarize the timeline",
+        "en",
+        second_start,
+        second_start + 1,
+    )
+
+    assert aggregator.ask_last(2)
+    assert questions[-1].reason == "manual"
+    assert questions[-1].text == (
+        "I can confirm the launch date Please summarize the timeline"
+    )
+    assert questions[-1].exclude_turn_ids == (first_id, second_id)
+    assert [turn.speaker for turn in context.history_before(questions[-1].turn_id)] == [
+        "ME",
+        "ME",
+    ]
+
+    assert aggregator.ask_turns((second_id,))
+    assert questions[-1].text == "Please summarize the timeline"
+    assert questions[-1].exclude_turn_ids == (second_id,)
+    aggregator.close()
+
+
+@pytest.mark.asyncio
 async def test_reset_clears_history_and_pending_turn_but_keeps_aggregator_running():
     aggregator, bus, context, _, scheduler, questions, _, _ = create_aggregator()
     bus.publish(final("Old unfinished turn", 0, 1))

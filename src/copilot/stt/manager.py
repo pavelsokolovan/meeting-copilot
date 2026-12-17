@@ -17,6 +17,7 @@ from ..events import ErrorEvent, StatusChanged
 from ..secrets import get_deepgram_api_key
 from . import _cloud_extra_available, create_stt_backend
 from .base import STTBackend, STTBackendError
+from .deepgram_clip import DeepgramClipTranscriber
 from .usage import DeepgramUsageStore, UsageLedgerError
 
 
@@ -63,6 +64,7 @@ class STTManager:
         self._latency_callback = latency_callback
         self._backend_factory = backend_factory or self._create_backend
         self._lock = asyncio.Lock()
+        self._usage_lock = asyncio.Lock()
         self._active: STTBackend | None = None
         self._language: str | None = None
         self._started = False
@@ -310,6 +312,51 @@ class STTManager:
     async def push_lossless(self, pcm16: bytes) -> None:
         await self._push(pcm16, lossless=True)
 
+    async def transcribe_clip(self, pcm16: bytes) -> tuple[str, str]:
+        """Transcribe a complete clip with the provider active at release time."""
+        if len(pcm16) % 2:
+            raise ValueError("PCM16 clip must contain complete 2-byte samples")
+        async with self._lock:
+            if not self._started or self._active is None or self._language is None:
+                raise STTManagerError("STT manager is not active.")
+            backend = self._active
+            language = self._language
+            backend_name = backend.name
+            api_key = self._resolved_api_key
+
+        if backend_name == "local":
+            transcribe = getattr(backend, "transcribe_clip", None)
+            if transcribe is None:
+                raise STTManagerError("The local STT provider cannot transcribe clips.")
+            return await transcribe(pcm16, language)
+
+        clip_method = getattr(backend, "transcribe_clip", None)
+        if clip_method is not None:
+            await self._account_clip_usage(len(pcm16) / 32_000.0)
+            return await clip_method(pcm16, language)
+        if not api_key:
+            api_key = await asyncio.to_thread(self._get_api_key)
+        if not api_key:
+            raise STTManagerError("Deepgram is unavailable: missing DEEPGRAM_API_KEY.")
+
+        sent = False
+
+        def mark_sent() -> None:
+            nonlocal sent
+            sent = True
+
+        transcriber = DeepgramClipTranscriber(
+            self.settings,
+            api_key,
+            language=language,
+            on_sent=mark_sent,
+        )
+        try:
+            return await transcriber.transcribe_clip(pcm16)
+        finally:
+            if sent:
+                await self._account_clip_usage(len(pcm16) / 32_000.0)
+
     async def _push(self, pcm16: bytes, *, lossless: bool) -> None:
         if len(pcm16) != AUDIO_FRAME_BYTES:
             raise ValueError(
@@ -412,58 +459,90 @@ class STTManager:
         return getattr(backend, "terminal_reason", None) in _AUTO_FALLBACK_REASONS
 
     async def _sync_usage(self, backend: STTBackend) -> None:
-        streamed = getattr(backend, "streamed_seconds", None)
-        if streamed is None:
-            return
-        if (
-            isinstance(streamed, bool)
-            or not isinstance(streamed, (int, float))
-            or not math.isfinite(streamed)
-            or streamed < 0
-        ):
-            raise STTManagerError("Deepgram reported an invalid streamed-audio counter.")
-        streamed = float(streamed)
-        if streamed < self._last_backend_seconds:
-            self._last_backend_seconds = streamed
-            return
-        delta = streamed - self._last_backend_seconds
-        if delta <= 0:
-            return
-        total = self._total_streamed_seconds + delta
-        now = time.monotonic()
-        force_save = getattr(backend, "_force_usage_save", False)
-        first_save = self._usage_last_saved_mono == 0.0
-        due = first_save or now - self._usage_last_saved_mono >= 10.0
-        if not force_save and not due:
-            self._total_streamed_seconds = total
-            self._last_backend_seconds = streamed
-            return
-        try:
-            await asyncio.to_thread(self._usage_store.save, total)
-            self._usage_save_failures = 0
-            self._usage_last_saved_mono = now
-        except UsageLedgerError as exc:
-            self._usage_save_failures += 1
-            self._usage_last_saved_mono = now
-            self._total_streamed_seconds = total
-            self._last_backend_seconds = streamed
-            if not first_save and self._usage_save_failures < 3:
-                _logger.warning("Periodic Deepgram usage save failed")
+        async with self._usage_lock:
+            streamed = getattr(backend, "streamed_seconds", None)
+            if streamed is None:
                 return
-            cleanup_failed = False
+            if (
+                isinstance(streamed, bool)
+                or not isinstance(streamed, (int, float))
+                or not math.isfinite(streamed)
+                or streamed < 0
+            ):
+                raise STTManagerError(
+                    "Deepgram reported an invalid streamed-audio counter."
+                )
+            streamed = float(streamed)
+            if streamed < self._last_backend_seconds:
+                self._last_backend_seconds = streamed
+                return
+            delta = streamed - self._last_backend_seconds
+            force_save = getattr(backend, "_force_usage_save", False)
+            if delta <= 0:
+                if force_save:
+                    try:
+                        await asyncio.to_thread(
+                            self._usage_store.save,
+                            self._total_streamed_seconds,
+                        )
+                        self._usage_save_failures = 0
+                        self._usage_last_saved_mono = time.monotonic()
+                    except UsageLedgerError as exc:
+                        self.event_bus.publish(
+                            ErrorEvent("stt", str(exc), True)
+                        )
+                        raise
+                return
+            total = self._total_streamed_seconds + delta
+            now = time.monotonic()
+            first_save = self._usage_last_saved_mono == 0.0
+            due = first_save or now - self._usage_last_saved_mono >= 10.0
+            if not force_save and not due:
+                self._total_streamed_seconds = total
+                self._last_backend_seconds = streamed
+                return
             try:
-                await self._stop_provider(backend, graceful=False)
-            except STTBackendError:
-                cleanup_failed = True
-                _logger.warning("Deepgram cleanup failed after a usage-ledger error")
-            finally:
-                if self._active is backend or self._active is None:
-                    self._active = backend if cleanup_failed else None
-                    self._started = False
-            self._publish_failure(str(exc))
-            raise
-        self._total_streamed_seconds = total
-        self._last_backend_seconds = streamed
+                await asyncio.to_thread(self._usage_store.save, total)
+                self._usage_save_failures = 0
+                self._usage_last_saved_mono = now
+            except UsageLedgerError as exc:
+                self._usage_save_failures += 1
+                self._usage_last_saved_mono = now
+                self._total_streamed_seconds = total
+                self._last_backend_seconds = streamed
+                if not first_save and self._usage_save_failures < 3:
+                    _logger.warning("Periodic Deepgram usage save failed")
+                    return
+                cleanup_failed = False
+                try:
+                    await self._stop_provider(backend, graceful=False)
+                except STTBackendError:
+                    cleanup_failed = True
+                    _logger.warning(
+                        "Deepgram cleanup failed after a usage-ledger error"
+                    )
+                finally:
+                    if self._active is backend or self._active is None:
+                        self._active = backend if cleanup_failed else None
+                        self._started = False
+                self._publish_failure(str(exc))
+                raise
+            self._total_streamed_seconds = total
+            self._last_backend_seconds = streamed
+
+    async def _account_clip_usage(self, duration_s: float) -> None:
+        if not math.isfinite(duration_s) or duration_s < 0:
+            raise STTManagerError("Deepgram clip duration is invalid.")
+        async with self._usage_lock:
+            self._load_usage()
+            total = self._total_streamed_seconds + duration_s
+            try:
+                await asyncio.to_thread(self._usage_store.save, total)
+                self._usage_save_failures = 0
+                self._usage_last_saved_mono = time.monotonic()
+            except UsageLedgerError as exc:
+                self.event_bus.publish(ErrorEvent("stt", str(exc), True))
+            self._total_streamed_seconds = total
 
     async def _fallback_to_local(self, reason: str, *, graceful: bool) -> None:
         backend = self._active

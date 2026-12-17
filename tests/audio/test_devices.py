@@ -4,6 +4,8 @@ from copilot.audio.devices import (
     DeviceError,
     LoopbackDevice,
     enumerate_devices,
+    enumerate_input_devices,
+    resolve_input_device,
     resolve_loopback_device,
 )
 
@@ -14,6 +16,9 @@ class FakeAdapter:
         self.closed = False
 
     def enumerate_loopback(self):
+        return self.devices
+
+    def enumerate_input(self):
         return self.devices
 
     def close(self):
@@ -65,3 +70,20 @@ def test_ambiguous_name_is_rejected():
     devices = [make_device(1, "USB"), make_device(2, "USB")]
     with pytest.raises(DeviceError, match="multiple"):
         resolve_loopback_device(devices, "USB")
+
+
+def test_input_enumeration_and_default_resolution():
+    adapter = FakeAdapter(
+        [make_device(7, "Headset Microphone", default=True)]
+    )
+
+    assert enumerate_input_devices(adapter) == adapter.devices
+    assert adapter.closed
+    assert resolve_input_device(adapter.devices, "default").index == 7
+
+
+def test_missing_input_device_names_the_selection():
+    with pytest.raises(DeviceError, match="Missing microphone"):
+        resolve_input_device(
+            [make_device(1, "Headset")], "Missing microphone"
+        )

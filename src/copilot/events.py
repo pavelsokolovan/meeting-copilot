@@ -72,7 +72,8 @@ class TurnCommitted:
     lang: str
     t_start: float
     t_end: float
-    outcome: Literal["question", "unclear", "dropped", "manual"]
+    outcome: Literal["question", "unclear", "dropped", "manual", "voice"]
+    speaker: Literal["THEM", "ME"] = "THEM"
 
 
 @dataclass(frozen=True, slots=True)

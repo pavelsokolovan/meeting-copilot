@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Qt
+from time import monotonic
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QFrame,
@@ -9,7 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from .styles import TEXT
+from .styles import BUTTON, DANGER, MUTED, PRIMARY_TEXT, SURFACE, TEXT, WINDOW
 
 
 class PauseButton(QPushButton):
@@ -45,12 +47,145 @@ class PauseButton(QPushButton):
             )
 
 
+class HoldButton(QPushButton):
+    hold_started = Signal()
+    hold_ended = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__("", parent)
+        self.setObjectName("micButton")
+        self._holding = False
+        self._voice_state = "idle"
+        self._started_at = 0.0
+        self.setFixedHeight(36)
+        self.setFlat(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAccessibleName("Hold to record your reply")
+        self.setToolTip("Hold to record your reply")
+        self.timer = QTimer(self)
+        self.timer.setInterval(250)
+        self.timer.timeout.connect(self._update_timer)
+        self.hold_started.connect(self._on_hold_started)
+
+    def _on_hold_started(self) -> None:
+        self._started_at = monotonic()
+        self.timer.start()
+        self._update_timer()
+
+    def _update_timer(self) -> None:
+        if self._holding:
+            elapsed = max(0, int(monotonic() - self._started_at))
+            self.setText(f"{elapsed // 60}:{elapsed % 60:02d}")
+
+    def set_voice_state(self, state: str) -> None:
+        previous = self._voice_state
+        self._voice_state = state
+        if previous == "recording" and state != "recording":
+            self.end_hold()
+        if state != "recording":
+            self.setText("")
+            self.timer.stop()
+            self.setProperty("recording", "false")
+        else:
+            self.setProperty("recording", "true")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and not self._holding
+        ):
+            self._holding = True
+            self.setDown(True)
+            self.hold_started.emit()
+
+    def mouseMoveEvent(self, event) -> None:
+        pass
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.end_hold()
+
+    def end_hold(self) -> None:
+        if not getattr(self, "_holding", False):
+            return
+        self._holding = False
+        self.setDown(False)
+        self.timer.stop()
+        self.setText("")
+        self.hold_ended.emit()
+
+    def hideEvent(self, event) -> None:
+        self.end_hold()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        recording = self._voice_state == "recording"
+        if not self.isEnabled():
+            background = WINDOW
+            foreground = MUTED
+        elif recording:
+            background = DANGER
+            foreground = PRIMARY_TEXT
+        elif self.isDown():
+            background = WINDOW
+            foreground = TEXT
+        elif self.underMouse():
+            background = SURFACE
+            foreground = TEXT
+        else:
+            background = BUTTON
+            foreground = TEXT
+        painter.setBrush(QColor(background))
+        painter.drawRoundedRect(
+            QRectF(0.5, 0.5, self.width() - 1, self.height() - 1),
+            10,
+            10,
+        )
+        if self.text():
+            painter.setPen(QColor(foreground))
+            painter.drawText(
+                self.rect(),
+                Qt.AlignmentFlag.AlignCenter,
+                self.text(),
+            )
+            return
+        painter.setPen(QColor(foreground))
+        painter.setBrush(QColor(foreground))
+        center_x = self.width() / 2
+        center_y = self.height() / 2
+        painter.drawRoundedRect(center_x - 4, center_y - 8, 8, 13, 4, 4)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(self._microphone_arc(center_x, center_y))
+
+    @staticmethod
+    def _microphone_arc(center_x: float, center_y: float) -> QPainterPath:
+        path = QPainterPath()
+        path.moveTo(QPointF(center_x - 7, center_y))
+        path.quadTo(
+            QPointF(center_x - 7, center_y + 10),
+            QPointF(center_x, center_y + 10),
+        )
+        path.quadTo(
+            QPointF(center_x + 7, center_y + 10),
+            QPointF(center_x + 7, center_y),
+        )
+        path.moveTo(QPointF(center_x, center_y + 10))
+        path.lineTo(QPointF(center_x, center_y + 14))
+        return path
+
+
 class OverlayFooter(QFrame):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("footer")
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 4, 0, 0)
+        root.setContentsMargins(0, 4, 0, 6)
         root.setSpacing(3)
         self.row = QHBoxLayout()
         self.row.setContentsMargins(0, 4, 0, 0)
@@ -66,16 +201,30 @@ class OverlayFooter(QFrame):
         self.type_button = QPushButton("Type…")
         self.start_button = QPushButton("Start listening")
         self.start_button.setObjectName("primaryButton")
+        self.mic_button = HoldButton()
+        self.mic_button.setFixedWidth(68)
         self.pause_button = PauseButton()
         self.pause_button.setAccessibleName("Pause")
         self.pause_button.setToolTip("Pause")
         self.stop_listening_button = QPushButton("■ Stop")
         self.stop_listening_button.setObjectName("dangerButton")
-        self.row.addWidget(self.ask_last_button, 5)
+        for button in (
+            self.ask_last_button,
+            self.last_two_button,
+            self.last_three_button,
+            self.type_button,
+            self.start_button,
+            self.mic_button,
+            self.pause_button,
+            self.stop_listening_button,
+        ):
+            button.setFixedHeight(36)
+        self.row.addWidget(self.ask_last_button, 3)
         self.row.addWidget(self.last_two_button, 1)
         self.row.addWidget(self.last_three_button, 1)
         self.row.addWidget(self.start_button, 3)
         self.row.addWidget(self.type_button, 2)
+        self.row.addWidget(self.mic_button, 0)
         self.row.addWidget(self.pause_button, 1)
         self.row.addWidget(self.stop_listening_button, 2)
         root.addLayout(self.row)
@@ -131,12 +280,20 @@ class OverlayFooter(QFrame):
         self.last_three_button.setVisible(listening)
         self.type_button.setVisible(True)
         self.type_button.setEnabled(not busy)
+        self.mic_button.setVisible(listening)
+        self.mic_button.setEnabled(
+            listening
+            and getattr(state, "voice_state", "idle") != "transcribing"
+            and not busy
+        )
+        self.mic_button.set_voice_state(getattr(state, "voice_state", "idle"))
         if idle or error:
             self.ask_last_button.hide()
             self.last_two_button.hide()
             self.last_three_button.hide()
             self.pause_button.hide()
             self.stop_listening_button.hide()
+            self.mic_button.hide()
         llm_enabled = state.llm_enabled
         for button in (self.ask_last_button, self.last_two_button, self.last_three_button):
             button.setEnabled(llm_enabled)

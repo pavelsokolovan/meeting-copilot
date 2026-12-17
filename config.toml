@@ -1,6 +1,12 @@
 [audio]
 output_device = "default"
+input_device = "default"
 sample_rate = 16000
+
+[voice]
+max_record_s = 60
+min_record_s = 0.3
+tail_ms = 300
 
 [stt]
 backend = "auto"
@@ -28,7 +34,7 @@ record_misses = false
 [llm]
 model = "claude-haiku-5-5"
 max_tokens = 300
-context_turns = 6
+context_turns = 10
 mode = "meeting_copilot"
 
 [ui]

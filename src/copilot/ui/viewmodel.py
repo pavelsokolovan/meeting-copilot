@@ -55,6 +55,7 @@ class TurnRow:
     reason: str = ""
     t_start: float = 0.0
     t_end: float = 0.0
+    speaker: str = "THEM"
 
 
 class TurnListModel:
@@ -83,6 +84,7 @@ class TurnListModel:
                     "unclear": "unclear",
                     "dropped": "not_answered",
                     "manual": "manual",
+                    "voice": "not_answered",
                 }[event.outcome]
             )
             if row is None:
@@ -94,6 +96,7 @@ class TurnListModel:
                     status,
                     t_start=event.t_start,
                     t_end=event.t_end,
+                    speaker=event.speaker,
                 )
                 self.rows.append(row)
             else:
@@ -102,6 +105,7 @@ class TurnListModel:
                 row.outcome = event.outcome
                 row.t_start = event.t_start
                 row.t_end = event.t_end
+                row.speaker = event.speaker
                 if row.status not in {"answering", "answered"}:
                     row.status = status
             self.rows.sort(key=lambda item: item.turn_id)
@@ -226,12 +230,15 @@ class ViewState:
     error_persistent: bool = False
     manual_notice: str = ""
     level: float = 0.0
+    voice_state: str = "idle"
+    voice_notice: str = ""
     no_audio_warning: bool = False
     can_force_answer: bool = False
     last_question: bool = False
     _low_level_since: float | None = field(default=None, repr=False)
     _transient_until: float | None = field(default=None, repr=False)
     _error_component: str | None = field(default=None, repr=False)
+    _voice_notice_until: float | None = field(default=None, repr=False)
 
 
 class OverlayViewModel:
@@ -264,7 +271,7 @@ class OverlayViewModel:
         elif isinstance(event, ManualAskRejected):
             state.manual_notice = {
                 "no_turn": "Nothing to answer yet.",
-                "no_them_turn": "Select some of their speech.",
+                "no_them_turn": "Select transcript speech to ask.",
                 "empty_text": "Enter or select some text.",
                 "not_running": "Start listening before asking.",
             }[event.reason]
@@ -342,6 +349,14 @@ class OverlayViewModel:
             elif event.component == "hotkeys" and event.state == "error":
                 state.banner = event.detail
                 state.banner_tooltip = event.detail
+            elif event.component == "voice":
+                state.voice_state = event.state
+                if event.state == "idle" and event.detail:
+                    state.voice_notice = event.detail
+                    state._voice_notice_until = current_time + 2.0
+                elif event.state != "idle":
+                    state.voice_notice = ""
+                    state._voice_notice_until = None
         elif isinstance(event, TranscriptPartial):
             state.partial = event.text
         elif isinstance(event, TranscriptFinal):
@@ -472,6 +487,12 @@ class OverlayViewModel:
             and current_time - state._low_level_since >= 20.0
         ):
             state.no_audio_warning = True
+        if (
+            state._voice_notice_until is not None
+            and current_time >= state._voice_notice_until
+        ):
+            state.voice_notice = ""
+            state._voice_notice_until = None
         return state
 
     def _clear_session_content(self) -> None:
@@ -492,6 +513,9 @@ class OverlayViewModel:
         state.timing_text = ""
         state.can_force_answer = False
         state.last_question = False
+        state.voice_state = "idle"
+        state.voice_notice = ""
+        state._voice_notice_until = None
         self.turn_list.rows.clear()
         self.turn_list.question_turns.clear()
         self.turn_list.skipped_turn_ids.clear()

@@ -291,6 +291,19 @@ class CoreRuntime:
             return self._session.resume()
         return False
 
+    def start_voice(self) -> Future:
+        return self._submit(self._start_voice())
+
+    async def _start_voice(self) -> bool:
+        return bool(self._session and self._session.start_voice())
+
+    def stop_voice(self) -> Future:
+        async def stop() -> None:
+            if self._session is not None:
+                self._session.stop_voice()
+
+        return self._submit(stop())
+
     def force_answer(self) -> Future:
         async def force() -> bool:
             session = self._session

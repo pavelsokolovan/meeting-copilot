@@ -117,6 +117,7 @@ class TurnAggregator:
         self._question_texts: dict[int, str] = {}
         self._started = False
         self._closed = False
+        self._origin = self._clock()
         self._counts = {"detected": 0, "suppressed": 0, "manual": 0, "dropped": 0}
         self._reasons = {
             "punctuation": 0,
@@ -136,6 +137,7 @@ class TurnAggregator:
             self._loop_thread = threading.get_ident()
             if self._scheduler is None:
                 self._scheduler = _LoopScheduler(self._loop)
+            self._origin = self._clock()
             self._started = True
         self.bus.subscribe(TranscriptFinal, self._on_final)
         self.bus.publish(
@@ -392,6 +394,59 @@ class TurnAggregator:
         if self.on_turn is not None:
             self.on_turn(turn, question)
 
+    def reserve_user_turn(self) -> tuple[int, float]:
+        """Flush pending system speech and reserve the next display/context ID."""
+        self._flush()
+        with self._lock:
+            if not self._started or self._closed:
+                raise RuntimeError("The turn aggregator is not running.")
+            self._turn_id += 1
+            return self._turn_id, max(0.0, self._clock() - self._origin)
+
+    def commit_user_turn(
+        self,
+        turn_id: int,
+        text: str,
+        lang: str,
+        t_start: float,
+        t_end: float,
+    ) -> None:
+        """Commit an already-reserved user turn without triggering detection."""
+        clean_text = " ".join(text.split())
+        if not has_words(clean_text):
+            return
+        if lang not in {"pl", "en", "ru", "uk"}:
+            raise ValueError(f"Unsupported language: {lang}")
+        with self._lock:
+            if not self._started or self._closed:
+                return
+            if turn_id > self._turn_id:
+                raise ValueError("Cannot commit an unreserved user turn.")
+        turn = self.context.add_turn(
+            "ME",
+            clean_text,
+            t_start,
+            max(t_start, t_end),
+            turn_id=turn_id,
+        )
+        with self._lock:
+            self._turn_languages[turn.turn_id] = lang
+            self._turns.append(turn)
+            self._trim_turn_tracking_locked()
+        self.bus.publish(
+            TurnCommitted(
+                turn_id=turn.turn_id,
+                text=turn.text,
+                lang=lang,
+                t_start=turn.t_start,
+                t_end=turn.t_end,
+                outcome="voice",
+                speaker="ME",
+            )
+        )
+        if self.on_turn is not None:
+            self.on_turn(turn, None)
+
     def trigger_manual(self) -> bool:
         loop = self._loop
         if loop is None:
@@ -441,7 +496,7 @@ class TurnAggregator:
         turns = tuple(
             turn
             for turn in self._turns
-            if turn.speaker == "THEM" and turn.turn_id not in self._manual_turn_ids
+            if turn.turn_id not in self._manual_turn_ids
         )[-n:]
         if not turns:
             self.bus.publish(ManualAskRejected("no_turn"))
@@ -467,7 +522,7 @@ class TurnAggregator:
         turns = tuple(
             turn
             for turn in self._turns
-            if turn.turn_id in selected and turn.speaker == "THEM"
+            if turn.turn_id in selected
         )
         if not turns:
             self.bus.publish(ManualAskRejected("no_them_turn"))
@@ -527,7 +582,7 @@ class TurnAggregator:
             self._turn_id += 1
             turn_id = self._turn_id
         assert selected_lang is not None
-        now = self._clock()
+        now = max(0.0, self._clock() - self._origin)
         turn = self.context.add_turn(
             "THEM",
             text,

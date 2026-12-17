@@ -256,6 +256,45 @@ async def test_invalid_frame_size_and_status_events():
 
 
 @pytest.mark.asyncio
+async def test_clip_transcription_uses_worker_executor_and_guard():
+    model = FakeModel()
+    backend = WhisperBackend(
+        settings(),
+        "en",
+        EventBus(),
+        model_loader=lambda: model,
+        classifier=AmplitudeClassifier(),
+    )
+    await backend.start("en")
+    executor = backend._executor
+
+    result = await backend.transcribe_clip(b"\x01\x00" * 8000, "uk")
+
+    assert result == ("result-1", "uk")
+    assert backend._executor is executor
+    await backend.stop()
+
+
+@pytest.mark.asyncio
+async def test_clip_guard_drops_empty_whisper_result():
+    class EmptyModel:
+        def transcribe(self, *_args, **_kwargs):
+            return iter([]), SimpleNamespace()
+
+    backend = WhisperBackend(
+        settings(),
+        "en",
+        EventBus(),
+        model_loader=EmptyModel,
+        classifier=AmplitudeClassifier(),
+    )
+    await backend.start("en")
+
+    assert await backend.transcribe_clip(b"\x01\x00" * 320) == ("", "en")
+    await backend.stop()
+
+
+@pytest.mark.asyncio
 async def test_sub_400ms_speech_is_rejected_before_model_inference():
     model = FakeModel()
     backend = WhisperBackend(

@@ -8,7 +8,8 @@ questions, and shows concise Claude answers in an always-on-top overlay.
 
 Capture and transcription are participant-sensitive. Obtain all required consent
 and follow meeting-platform rules and local law. The app can send cloud audio to
-Deepgram and answers/context to Anthropic. Transcript text is never written to
+Deepgram and answers/context to Anthropic. Push-to-talk microphone clips are
+also sent to Deepgram when that backend is active. Transcript text is never written to
 session logs unless **Save transcript log** is enabled. Session notes and document
 contents are never written to session log files.
 
@@ -70,9 +71,13 @@ python -m copilot --overlay
 
 1. Start listening.
 2. Use Pause to stop forwarding audio temporarily.
-3. Hover a transcript line and click Ask, or use the manual Ask controls.
-4. Use Shorter, Longer, Regenerate, Copy or Stop as needed.
-5. Stop listening when the call ends.
+3. Hold the microphone button, speak your reply, and release it to add a
+   **You** line. The microphone is open only while held, plus a short 300 ms tail.
+4. Hover one of the other participant's transcript lines and click Ask, or use
+   the manual Ask controls. Ask-last actions can use either participant or
+   your own spoken lines, and include the surrounding conversation as context.
+5. Use Shorter, Longer, Regenerate, Copy or Stop as needed.
+6. Stop listening when the call ends.
 
 Default hotkeys are documented in Settings and in the keyboard-shortcuts menu.
 
@@ -81,6 +86,11 @@ Default hotkeys are documented in Settings and in the keyboard-shortcuts menu.
 Settings apply either immediately or on the next Start/restart; the dialog states
 when a restart is required. `config.toml` controls audio, STT, detection, LLM,
 UI, privacy and process priority.
+
+Select the Windows WASAPI microphone with `audio.input_device`; leave it as
+`"default"` to use the Windows default input. Push-to-talk limits and the tail
+are configured under `[voice]`. Clips remain in memory and are not saved as
+audio files.
 
 Spoken language is detected per utterance by default, supporting Polish,
 English, Russian, and Ukrainian in the same session. Disable
@@ -115,6 +125,11 @@ The app retains the most recent configured number of session logs.
 
 - **No sound:** run `python tools/list_devices.py`, select the exact loopback
   output, and confirm Windows audio is playing to that device.
+- **No microphone sound:** hold the footer microphone while speaking and check
+  Windows **Privacy & security → Microphone** permissions. You can inspect the
+  selected input with `python tools/record_mic.py`.
+- **Echo/feedback:** with speakers, the microphone can also capture the remote
+  participant. A headset or headphones is recommended.
 - **Device change:** loopback capture automatically retries reconnection and
   reopens the configured default or named device.
 - **Cloud fallback:** set `stt.backend = "local"` for offline operation or leave

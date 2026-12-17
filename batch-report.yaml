@@ -372,3 +372,103 @@ M11:
       skipped: 1
       xfailed: 2
       failures: []
+M12:
+  batch_id: "M12"
+  completed_tasks: ["M12.1", "M12.2", "M12.3", "M12.4", "M12.5", "M12.6", "M12.7"]
+  blocked_tasks: []
+  files_changed:
+    M12.1:
+      - file: "src/copilot/config.py"
+        change_type: "modified"
+        description: "Added microphone and one-shot voice recording settings."
+      - file: "config.toml"
+        change_type: "modified"
+        description: "Added default microphone, voice limits and a ten-turn context."
+    M12.2:
+      - file: "src/copilot/audio/devices.py"
+        change_type: "modified"
+        description: "Added WASAPI input enumeration and resolution."
+      - file: "src/copilot/audio/mic.py"
+        change_type: "created"
+        description: "Added cancellable in-memory hold-to-record capture with release tail."
+    M12.3:
+      - file: "src/copilot/stt/deepgram_clip.py"
+        change_type: "created"
+        description: "Added one-shot WAV transcription against Deepgram."
+      - file: "src/copilot/stt/manager.py"
+        change_type: "modified"
+        description: "Added active-backend clip transcription and durable usage accounting."
+      - file: "src/copilot/stt/whisper_backend.py"
+        change_type: "modified"
+        description: "Added serialized one-shot Whisper transcription."
+    M12.4:
+      - file: "src/copilot/voice.py"
+        change_type: "created"
+        description: "Added generation-safe capture and transcription orchestration."
+      - file: "src/copilot/detect/pipeline.py"
+        change_type: "modified"
+        description: "Added reserved ME turns and relative manual/voice timestamps."
+    M12.5:
+      - file: "src/copilot/session.py"
+        change_type: "modified"
+        description: "Wired voice lifecycle, reset and voice-first shutdown."
+      - file: "src/copilot/runtime.py"
+        change_type: "modified"
+        description: "Exposed core-loop voice commands."
+      - file: "src/copilot/events.py"
+        change_type: "modified"
+        description: "Added ME speakers and voice turn outcomes."
+    M12.6:
+      - file: "src/copilot/ui/footer.py"
+        change_type: "modified"
+        description: "Added a hold-safe microphone button and recording timer."
+      - file: "src/copilot/ui/overlay.py"
+        change_type: "modified"
+        description: "Added voice live status, hold lifecycle and ME-row restrictions."
+      - file: "src/copilot/ui/transcript.py"
+        change_type: "modified"
+        description: "Rendered You rows without Ask or selection."
+    M12.7:
+      - file: "README.md"
+        change_type: "modified"
+        description: "Documented push-to-talk privacy and speaker echo."
+      - file: "tests/"
+        change_type: "modified"
+        description: "Added focused M12 backend, controller, turn and UI coverage."
+      - file: "tools/record_mic.py"
+        change_type: "created"
+        description: "Added a microphone diagnostic recorder."
+  upstream_artifacts_consumed:
+    M12:
+      - artifact: "doc/spec/M12-push-to-talk.md"
+        used_for: "Push-to-talk lifecycle, audio/STT contracts, UI states and acceptance."
+  traceability:
+    - requirement: "M12 configuration, capture and clip transcription"
+      plan_item: "Implementation order 1-3"
+      task: "M12.1-M12.3"
+      status: "completed"
+    - requirement: "M12 ME turns and session controller"
+      plan_item: "Implementation order 4-5"
+      task: "M12.4-M12.5"
+      status: "completed"
+    - requirement: "M12 footer, Heard rows and voice status"
+      plan_item: "Implementation order 6"
+      task: "M12.6"
+      status: "completed"
+    - requirement: "M12 privacy, diagnostics and tests"
+      plan_item: "Implementation order 7"
+      task: "M12.7"
+      status: "completed"
+  protocol_violation: false
+  errors: []
+  warnings:
+    - severity: "MEDIUM"
+      message: "Live microphone, Bluetooth headset and Deepgram acceptance remain hardware-dependent."
+  test_results:
+    M12:
+      command: "python -m pytest -q"
+      passed: 467
+      failed: 0
+      skipped: 1
+      xfailed: 2
+      failures: []

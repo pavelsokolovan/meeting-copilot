@@ -50,9 +50,23 @@ def test_valid_config_loads(tmp_path):
     config = load_config(write_config(tmp_path, VALID_CONFIG))
 
     assert config.audio.sample_rate == 16000
+    assert config.audio.input_device == "default"
+    assert config.voice.max_record_s == 60
+    assert config.voice.min_record_s == 0.3
+    assert config.voice.tail_ms == 300
     assert config.stt.language == "pl"
     assert config.stt.auto_detect_language is True
     assert config.llm.mode == "sales"
+
+
+def test_voice_defaults_keep_old_config_valid(tmp_path):
+    config = load_config(write_config(tmp_path, VALID_CONFIG))
+
+    assert config.voice.model_dump() == {
+        "max_record_s": 60,
+        "min_record_s": 0.3,
+        "tail_ms": 300,
+    }
 
 
 def test_removed_llm_user_language_is_ignored_for_existing_config(tmp_path):

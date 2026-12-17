@@ -176,6 +176,57 @@ class WhisperBackend:
         self._finish_lifecycle()
         self.event_bus.publish(StatusChanged("stt", "stopped", "backend=local"))
 
+    async def transcribe_clip(
+        self,
+        pcm16: bytes,
+        language: str | None = None,
+    ) -> tuple[str, str]:
+        """Transcribe one complete clip on the backend's serialized executor."""
+        if not self._started or self._executor is None or self._model is None:
+            raise STTBackendError("Whisper backend is not started")
+        requested_language = language or self.language
+        if requested_language not in {"pl", "en", "ru", "uk"}:
+            raise STTBackendError(
+                f"Unsupported language {requested_language!r}; "
+                "expected pl, en, ru, or uk"
+            )
+        if len(pcm16) % 2:
+            raise ValueError("PCM16 clip must contain complete 2-byte samples")
+
+        duration_s = len(pcm16) / (2 * 16_000)
+        now = self._clock()
+        utterance = Utterance(
+            pcm16=pcm16,
+            t_start=0.0,
+            t_end=duration_s,
+            speech_duration_s=duration_s,
+            speech_end_monotonic=now,
+            segment_closed_monotonic=now,
+            frame_count=(len(pcm16) + 639) // 640,
+        )
+        loop = asyncio.get_running_loop()
+        if self.auto_detect:
+            text, probabilities, actual_language = await loop.run_in_executor(
+                self._executor,
+                _transcribe_auto_sync,
+                self._model,
+                utterance,
+                requested_language,
+            )
+            self._last_language = actual_language
+        else:
+            text, probabilities = await loop.run_in_executor(
+                self._executor,
+                _transcribe_sync,
+                self._model,
+                utterance,
+                requested_language,
+            )
+            actual_language = requested_language
+        if drop_reason(utterance, text, probabilities):
+            return "", actual_language
+        return normalize_text(text), actual_language
+
     async def abort(self) -> None:
         """Discard waiting utterances; allow an active inference to finish."""
         if not self._started:

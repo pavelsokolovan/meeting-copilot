@@ -48,7 +48,9 @@ class TurnRowWidget(QWidget):
         text_layout = QHBoxLayout()
         text_layout.setContentsMargins(0, 0, 0, 0)
         text_layout.setSpacing(4)
-        self.text_label = SelectableLabel(row.text)
+        self.text_label = SelectableLabel(
+            f"You · {row.text}" if row.speaker == "ME" else row.text
+        )
         self.text_label.setWordWrap(True)
         self.text_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -113,8 +115,9 @@ class TurnRowWidget(QWidget):
 
     def update_status(self, row) -> None:
         self.row = row
-        if self.text_label.text() != row.text:
-            self.text_label.setText(row.text)
+        text = f"You · {row.text}" if row.speaker == "ME" else row.text
+        if self.text_label.text() != text:
+            self.text_label.setText(text)
         self._update_clock()
         self.status_label.setText(self._status_text(row.status))
         self.status_label.setAccessibleName(
@@ -127,6 +130,7 @@ class TurnRowWidget(QWidget):
         self.status_label.setProperty("answered", row.status == "answered")
         self._update_action_visibility()
         self.setProperty("row_status", row.status)
+        self.setProperty("speaker", row.speaker)
         self.style().unpolish(self)
         self.style().polish(self)
 
@@ -157,7 +161,10 @@ class TurnRowWidget(QWidget):
         return QSize(width, content_height + margins.top() + margins.bottom())
 
     def _update_action_visibility(self) -> None:
-        self.ask_button.setVisible(self.hovered or bool(self.selected_text()))
+        self.ask_button.setVisible(
+            self.hovered or bool(self.selected_text())
+        )
+        self.action_panel.setVisible(True)
 
     def selected_text(self) -> str:
         return self.text_label.selectedText().strip()

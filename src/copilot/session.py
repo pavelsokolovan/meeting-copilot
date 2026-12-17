@@ -40,6 +40,7 @@ from .vad import frame_rms
 from .session_log import SessionLog
 from .metrics import MetricsCollector
 from .paths import user_dir
+from .voice import VoiceController
 
 
 _logger = logging.getLogger("copilot.session")
@@ -124,6 +125,7 @@ class ListeningSession:
         manager_factory: Callable[..., STTManager] | None = None,
         client_factory: Callable[[str], LLMClient] | None = None,
         device_enumerator: Callable[[], list] = enumerate_devices,
+        voice_controller_factory: Callable[..., VoiceController] = VoiceController,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -133,6 +135,7 @@ class ListeningSession:
         self.manager_factory = manager_factory or STTManager
         self.client_factory = client_factory or AnthropicClient
         self.device_enumerator = device_enumerator
+        self.voice_controller_factory = voice_controller_factory
         self.manager: STTManager | None = None
         self.aggregator: TurnAggregator | None = None
         self.service: AnswerService | None = None
@@ -146,6 +149,7 @@ class ListeningSession:
         self._metrics: MetricsCollector | None = None
         self._session_id: str | None = None
         self._startup_started_mono = 0.0
+        self.voice: VoiceController | None = None
         self.startup_phase = "not_started"
 
     def _set_startup_phase(self, phase: str) -> None:
@@ -230,6 +234,13 @@ class ListeningSession:
             self._set_startup_phase("answer_gate")
             self._subscribe_answer_gate()
             self.aggregator.start()
+            self.voice = self.voice_controller_factory(
+                self.config,
+                self.bus,
+                self.manager,
+                self.aggregator,
+                session_log=self._session_log,
+            )
             self.miss_recorder = MissRecorder(
                 self.bus,
                 user_dir() / "local" / "misses.jsonl",
@@ -420,6 +431,9 @@ class ListeningSession:
                 self.bus.publish(StatusChanged("session", "idle", ""))
                 return
             self.bus.publish(StatusChanged("session", "stopping", ""))
+            if self.voice is not None:
+                await self.voice.close()
+                self.voice = None
             if self.controlled is not None:
                 self.controlled.stop()
             task = self._pump_task
@@ -433,6 +447,9 @@ class ListeningSession:
             self.bus.publish(StatusChanged("session", "idle", ""))
 
     async def abort(self) -> None:
+        if self.voice is not None:
+            await self.voice.close()
+            self.voice = None
         if self.controlled is not None:
             self.controlled.stop()
         task = self._pump_task
@@ -441,6 +458,9 @@ class ListeningSession:
         await self._cleanup(abort=True)
 
     async def _cleanup(self, *, abort: bool) -> None:
+        if self.voice is not None:
+            await self.voice.close()
+            self.voice = None
         answer_setup_task = self._answer_setup_task
         if answer_setup_task is not None:
             self._answer_setup_task = None
@@ -527,6 +547,8 @@ class ListeningSession:
         return True
 
     def clear_session(self) -> None:
+        if self.voice is not None:
+            self.voice.reset()
         self.session_context.clear()
         if self.aggregator is not None:
             self.aggregator.reset()
@@ -534,6 +556,15 @@ class ListeningSession:
             self.service.reset()
         if self.miss_recorder is not None:
             self.miss_recorder.clear()
+
+    def start_voice(self) -> bool:
+        if self.voice is None or self.manager is None or self.aggregator is None:
+            return False
+        return self.voice.start()
+
+    def stop_voice(self) -> None:
+        if self.voice is not None:
+            self.voice.release()
 
     def set_documents(self, documents: tuple[ContextDocument, ...]) -> None:
         if self.service is not None:

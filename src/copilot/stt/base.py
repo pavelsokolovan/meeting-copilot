@@ -10,6 +10,10 @@ class STTBackend(Protocol):
 
     async def push(self, pcm16: bytes) -> None: ...
 
+    async def transcribe_clip(
+        self, pcm16: bytes, language: str | None = None
+    ) -> tuple[str, str]: ...
+
     async def stop(self) -> None: ...
 
 
