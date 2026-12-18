@@ -75,7 +75,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="MeetingCopilot",
+    name="meeting-copilot",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

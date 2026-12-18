@@ -19,7 +19,7 @@ The Windows x64 release ZIP runs on Windows 10 22H2 and Windows 11 without
 Python or a terminal. The portable download is about 84 MB and unpacks to about
 200 MB:
 
-1. Unzip the folder and double-click `MeetingCopilot.exe`.
+1. Unzip the folder and double-click `meeting-copilot.exe`.
 2. Enter the Anthropic API key once. A Deepgram key is optional. Keys are saved
    in Windows Credential Manager.
 3. Allow the one-time Whisper model download if you want local transcription.
@@ -27,6 +27,9 @@ Python or a terminal. The portable download is about 84 MB and unpacks to about
    included in the ZIP.
    If you cancel or the download fails, Deepgram remains available when
    configured; the app offers the download again next time.
+4. Obtain participant consent. Audio may be sent to Deepgram and meeting text
+   to Anthropic.
+5. Optionally verify the ZIP with the matching `.sha256` file from the Release.
 
 The default `small` model uses a fixed Hugging Face revision. If another model
 is configured, its revision is resolved once at download time and recorded
@@ -44,8 +47,9 @@ logs and the model under `%LOCALAPPDATA%\MeetingCopilot`; replacing the app
 folder therefore preserves user data. Do not remove those data folders when
 updating.
 
-Run `MeetingCopilot.exe --selftest` to check bundled resources and runtime
+Run `meeting-copilot.exe --selftest` to check bundled resources and runtime
 dependencies. Results are written to `%LOCALAPPDATA%\MeetingCopilot\logs\selftest.log`.
+Run `meeting-copilot.exe --version` to print the exact build version.
 
 ## Run from source
 
@@ -162,23 +166,55 @@ python tools/soak.py --pid <pid> --seconds 3600 --output soak.csv
 
 Manual test checklists and soak-run evidence belong in `doc/testing.md`.
 
-## Build the Windows release
+## Build and verify the Windows package
 
-Build on Windows x64 with tested Python 3.11 or 3.14 and internet access. The
-script prefers the Python 3.14 launcher when both tested runtimes are installed
-and falls back to Python 3.11:
-
-```powershell
-.\packaging\build.ps1
-```
-
-To select a specific executable, pass `-PythonExecutable`, for example:
+Build on Windows x64 with Python 3.11 or 3.14 and the application/build
+dependencies installed. Pass the complete version to stamp:
 
 ```powershell
-.\packaging\build.ps1 -PythonExecutable "C:\Program Files\Python314\python.exe"
+.\packaging\build.ps1 -Version 0.1.1-rc1
 ```
 
-The script creates an isolated build environment, runs the test suite, builds
-the one-folder windowed application, runs its self-test, checks the bundle for
-personal data, enforces the unpacked and ZIP size limits, and writes a ZIP plus
-SHA-256 file under `dist\`.
+To select a specific executable:
+
+```powershell
+.\packaging\build.ps1 `
+  -Version 0.1.1-rc1 `
+  -PythonExecutable "C:\Program Files\Python314\python.exe"
+```
+
+The underlying, non-interactive contract is:
+
+```powershell
+python tools\build.py --version 0.1.1-rc1
+```
+
+It writes the portable one-folder package to `dist\meeting-copilot`.
+
+## GitHub Actions releases
+
+The `Build package` workflow scans the full repository history and working
+tree, tests, builds, verifies the extracted ZIP, and uploads a 14-day artifact.
+Manual runs never publish a Release.
+
+To produce a permanent Release:
+
+```powershell
+git checkout main
+git pull
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+Tags ending in a suffix such as `v0.1.1-rc1` are marked as pre-releases. A
+release tag must point to a commit on `main`. To create a working artifact from
+the GitHub UI, use **Actions → Build package → Run workflow**. Manual versions
+use `<next patch>-dev.<commit count>+<short sha>`.
+
+Install the local pre-commit scanner once:
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+The hook requires `gitleaks` on `PATH`.

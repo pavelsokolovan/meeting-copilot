@@ -1,0 +1,17 @@
+title = "Meeting Copilot secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "meeting-copilot-anthropic-key"
+description = "Anthropic API key"
+regex = '''sk-ant-[A-Za-z0-9_-]{12,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "meeting-copilot-deepgram-key"
+description = "Deepgram-style 40-character hexadecimal API key"
+regex = '''(?i)DEEPGRAM_API_KEY\s*[=:]\s*["']?([0-9A-Fa-f]{40})'''
+secretGroup = 1
+keywords = ["deepgram_api_key"]

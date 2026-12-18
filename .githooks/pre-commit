@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "gitleaks is required. Install it, then retry the commit." >&2
+    exit 1
+fi
+
+denylist="$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(^|/)(\.env($|\.)|knowledge/|logs/|sessions/|[^/]+\.(key|pem|jsonl|wav)$)' || true)"
+denylist="$(printf '%s\n' "$denylist" | grep -vE '(^|/)\.env\.example$' || true)"
+if [ -n "$denylist" ]; then
+    echo "Refusing to commit denied local-data files:" >&2
+    printf '%s\n' "$denylist" >&2
+    exit 1
+fi
+
+gitleaks protect --staged --config .gitleaks.toml --redact --no-banner

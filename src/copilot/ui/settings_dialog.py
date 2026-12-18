@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..config import AppConfig
 from ..secrets import api_key_source, delete_api_key, set_api_key
 from ..stt.usage import DeepgramUsageStore, UsageLedgerError
@@ -83,6 +84,7 @@ class SettingsDialog(QDialog):
             config.performance.process_priority,
         )
         form = QFormLayout()
+        form.addRow("Version", QLabel(__version__))
         form.addRow("Audio output device", self.output)
         form.addRow("STT backend", self.backend)
         form.addRow("Whisper model (already downloaded)", self.local_model)

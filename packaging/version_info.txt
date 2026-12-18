@@ -17,8 +17,8 @@ VSVersionInfo(
           StringStruct('CompanyName', 'Meeting Copilot contributors'),
           StringStruct('FileDescription', 'Meeting Copilot'),
           StringStruct('FileVersion', '0.1.0'),
-          StringStruct('InternalName', 'MeetingCopilot'),
-          StringStruct('OriginalFilename', 'MeetingCopilot.exe'),
+          StringStruct('InternalName', 'meeting-copilot'),
+          StringStruct('OriginalFilename', 'meeting-copilot.exe'),
           StringStruct('ProductName', 'Meeting Copilot'),
           StringStruct('ProductVersion', '0.1.0')
         ]
