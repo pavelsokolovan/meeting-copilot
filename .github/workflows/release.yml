@@ -136,7 +136,7 @@ jobs:
 
       - name: Run tests
         shell: pwsh
-        run: pytest -q
+        run: python -m pytest -q
 
       - name: Build package
         shell: pwsh
