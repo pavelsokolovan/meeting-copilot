@@ -130,9 +130,15 @@ jobs:
       - name: Install dependencies
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "Could not upgrade pip." }
           python -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { throw "Could not install pinned build requirements." }
           python -m pip install -e . --no-deps
+          if ($LASTEXITCODE -ne 0) { throw "Could not install Meeting Copilot." }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { throw "Installed dependency graph is inconsistent." }
 
       - name: Run tests
         shell: pwsh
