@@ -141,6 +141,8 @@ async def test_listening_session_starts_pauses_resumes_and_stops(monkeypatch):
         "starting",
         "listening",
     ]
+    assert session._answer_setup_task is not None
+    await session._answer_setup_task
     assert any(event.state == "disabled" for event in statuses if event.component == "llm")
 
     session.pause()
