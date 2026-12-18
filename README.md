@@ -16,7 +16,8 @@ contents are never written to session log files.
 ## Portable Windows release
 
 The Windows x64 release ZIP runs on Windows 10 22H2 and Windows 11 without
-Python or a terminal:
+Python or a terminal. The portable download is about 84 MB and unpacks to about
+200 MB:
 
 1. Unzip the folder and double-click `MeetingCopilot.exe`.
 2. Enter the Anthropic API key once. A Deepgram key is optional. Keys are saved
@@ -30,6 +31,10 @@ Python or a terminal:
 The default `small` model uses a fixed Hugging Face revision. If another model
 is configured, its revision is resolved once at download time and recorded
 alongside the downloaded model.
+
+Local transcription in the packaged app accepts live meeting audio. Audio-file
+decoding is not included in the release bundle; source tools that benchmark or
+transcribe saved audio require the full `av` dependency from `stt-local`.
 
 The ZIP is unsigned. If SmartScreen warns, choose **More info → Run anyway**
 only when you trust the release source. Windows Smart App Control may block
@@ -175,4 +180,5 @@ To select a specific executable, pass `-PythonExecutable`, for example:
 
 The script creates an isolated build environment, runs the test suite, builds
 the one-folder windowed application, runs its self-test, checks the bundle for
-personal data, and writes a ZIP plus SHA-256 file under `dist\`.
+personal data, enforces the unpacked and ZIP size limits, and writes a ZIP plus
+SHA-256 file under `dist\`.

@@ -422,3 +422,61 @@ M12:
     failed_tests: 0
     skipped_tests: 1
     xfailed_tests: 2
+M13:
+  metadata:
+    generated: "2026-12-18"
+    source_tasks: "doc/spec/M13 - Spec Package Size Reduction.md"
+    last_updated: "2026-12-18"
+  summary:
+    total_tasks: 6
+    completed_tasks: 6
+    in_progress_tasks: 0
+    pending_tasks: 0
+    blocked_tasks: 0
+    completion_percentage: 100.0
+  tasks:
+    - task_id: "M13.1"
+      description: "Track the PyInstaller spec and remove unused Python package payloads."
+      status: "completed"
+      files: [".gitignore", "packaging/meeting_copilot.spec", "packaging/rthook_no_av.py"]
+    - task_id: "M13.2"
+      description: "Remove unused Qt binaries and translations."
+      status: "completed"
+      files: ["packaging/meeting_copilot.spec"]
+    - task_id: "M13.3"
+      description: "Add the slim-bundle Whisper feature self-test."
+      status: "completed"
+      files: ["src/copilot/selftest.py"]
+    - task_id: "M13.4"
+      description: "Guard unpacked and ZIP size limits in the release build."
+      status: "completed"
+      files: ["packaging/build.ps1"]
+    - task_id: "M13.5"
+      description: "Document measured sizes and the packaged live-audio-only constraint."
+      status: "completed"
+      files: ["README.md"]
+    - task_id: "M13.6"
+      description: "Validate tests, release build, exclusions, self-test and first start."
+      status: "completed"
+      files: ["tests/ui/test_overlay_manual.py"]
+  traceability_chain:
+    - chain_id: "TRACE-M13"
+      requirement: "M13 Package Size Reduction"
+      plan_phase: "Packaging"
+      plan_item: "M13 steps 1-6"
+      tasks: ["M13.1", "M13.2", "M13.3", "M13.4", "M13.5", "M13.6"]
+      status: "complete"
+  validation:
+    passed: true
+    errors: []
+    warnings:
+      - "Live cloud services and separate Windows 10/11 remote-desktop acceptance remain manual checks."
+    blocking_issues: []
+    command: "python -m pytest -q; .\\packaging\\build.ps1"
+    passed_tests: 469
+    failed_tests: 0
+    skipped_tests: 1
+    xfailed_tests: 2
+    unpacked_mb: 196.3
+    zip_mb: 83.9
+    packaged_selftest_failures: 0

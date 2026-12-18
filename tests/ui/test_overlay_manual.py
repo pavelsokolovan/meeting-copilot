@@ -303,14 +303,20 @@ def test_transcript_controls_are_compact_and_answered_status_is_explained(window
     assert row.status_label.toolTip() == "Answered"
 
 
-def test_transcript_resize_does_not_force_layout_recursion(window):
+def test_transcript_resize_does_not_force_layout_recursion(window, monkeypatch):
     app, bus, _, widget = window
     bus.publish(TurnCommitted(7, "Question?", "uk", 1, 2, "question"))
     widget.heard.show()
     app.processEvents()
 
-    widget.heard.doItemsLayout = Mock(
-        side_effect=AssertionError("resize recursion must not force doItemsLayout")
+    monkeypatch.setattr(
+        widget.heard,
+        "doItemsLayout",
+        Mock(
+            side_effect=AssertionError(
+                "resize recursion must not force doItemsLayout"
+            )
+        ),
     )
     widget.heard.resize(widget.heard.width() + 20, widget.heard.height())
     app.processEvents()

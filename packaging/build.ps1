@@ -140,6 +140,13 @@ try {
         throw "The packaged self-test failed with exit code $($SelfTestProcess.ExitCode):`n$SelfTestDetails"
     }
 
+    $SizeMB = [math]::Round((Get-ChildItem -LiteralPath $AppFolder -Recurse -File |
+        Measure-Object Length -Sum).Sum / 1MB, 1)
+    Write-Host "Unpacked size: $SizeMB MB"
+    if ($SizeMB -gt 230) {
+        throw "The package is too large: $SizeMB MB (limit 230 MB)."
+    }
+
     $env:APPDATA = $PreviousAppData
     $env:LOCALAPPDATA = $PreviousLocalAppData
     New-Item -ItemType Directory -Path $ReleaseRoot -Force | Out-Null
@@ -149,6 +156,11 @@ try {
     Compress-Archive -LiteralPath $AppFolder, (Join-Path $Root "README.md") `
         -DestinationPath $ArchivePath `
         -CompressionLevel Optimal
+    $ArchiveSizeMB = [math]::Round((Get-Item -LiteralPath $ArchivePath).Length / 1MB, 1)
+    Write-Host "ZIP size: $ArchiveSizeMB MB"
+    if ($ArchiveSizeMB -gt 110) {
+        throw "The ZIP package is too large: $ArchiveSizeMB MB (limit 110 MB)."
+    }
     $Hash = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -LiteralPath "$ArchivePath.sha256" -Value "$Hash  $ArchiveName" -Encoding ascii
     Write-Host "Release: $ArchivePath"

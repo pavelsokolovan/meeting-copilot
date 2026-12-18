@@ -94,6 +94,21 @@ def run_selftest() -> int:
         WebRtcSpeechClassifier()
         return "WebRTC VAD initialized"
 
+    def check_slim_bundle() -> str:
+        import importlib.util
+        import sys
+
+        import numpy as np
+        from faster_whisper.feature_extractor import FeatureExtractor
+
+        FeatureExtractor()(np.zeros(16000, dtype=np.float32))
+        if getattr(sys, "frozen", False):
+            if getattr(sys.modules.get("av"), "__file__", None):
+                raise RuntimeError("The real av package was bundled")
+            if importlib.util.find_spec("onnxruntime") is not None:
+                raise RuntimeError("onnxruntime was bundled")
+        return "Whisper features work without the removed packages"
+
     def check_model() -> str:
         from faster_whisper import WhisperModel
 
@@ -116,6 +131,7 @@ def run_selftest() -> int:
     check("runtime imports", check_imports)
     check("audio device listing", check_audio)
     check("VAD", check_vad)
+    check("slim bundle", check_slim_bundle)
     check("Credential Manager", check_keyring)
     check("Whisper model", check_model)
     logger.info("Self-test finished with %d failure(s)", len(failures))
