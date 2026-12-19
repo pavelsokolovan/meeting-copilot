@@ -120,9 +120,19 @@ async def test_non_text_refusal_block_sets_refusal_stop_reason():
 @pytest.mark.parametrize(
     ("status_code", "transient", "message"),
     [
-        (401, False, "Anthropic API key was rejected."),
-        (429, True, "Claude is busy."),
-        (400, False, "Request rejected; check llm.model."),
+        (
+            401,
+            False,
+            "Anthropic rejected the API key. Open Settings and replace the "
+            "Anthropic API key.",
+        ),
+        (429, True, "Claude is temporarily busy. Please try again."),
+        (
+            400,
+            False,
+            "Claude rejected the request. Open Settings and check the Claude "
+            "model name.",
+        ),
     ],
 )
 async def test_sdk_errors_are_mapped_to_safe_messages(

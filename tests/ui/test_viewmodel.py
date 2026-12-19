@@ -1,6 +1,7 @@
 import pytest
 
 from copilot.events import (
+    AnswerAborted,
     AnswerDelta,
     AnswerDone,
     AnswerSkipped,
@@ -42,6 +43,25 @@ def test_question_answer_timing_and_transient_error_reduction():
     assert model.state.error == "temporary"
     model.tick(now=18)
     assert model.state.error == ""
+
+
+def test_llm_failure_is_shown_in_answer_card_with_actionable_message():
+    model = OverlayViewModel()
+    model.apply(QuestionDetected("Question?", "manual", question_id=8))
+    model.apply(AnswerStarted("8"))
+    model.apply(
+        ErrorEvent(
+            "llm",
+            "Anthropic rejected the API key. Open Settings and replace it.",
+            True,
+        )
+    )
+    model.apply(AnswerAborted("8", "failed"))
+
+    assert model.state.answer == (
+        "Anthropic rejected the API key. Open Settings and replace it."
+    )
+    assert "(failed)" not in model.state.answer
 
 
 def test_auto_answer_off_keeps_answer_visible_when_non_manual_question_appears():

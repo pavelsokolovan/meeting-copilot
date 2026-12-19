@@ -84,7 +84,8 @@ def _map_error(error: Exception) -> LLMError:
         return LLMError(
             "billing",
             False,
-            "Anthropic billing or spend limit.",
+            "Anthropic billing is unavailable or the spend limit was reached. "
+            "Check your Anthropic account.",
         )
     if (
         status == 429
@@ -92,11 +93,21 @@ def _map_error(error: Exception) -> LLMError:
         or "overloaded" in class_name
         or "overloaded" in code
     ):
-        return LLMError("busy", True, "Claude is busy.")
+        return LLMError("busy", True, "Claude is temporarily busy. Please try again.")
     if status == 401 or "authentication" in class_name or "unauthorized" in class_name:
-        return LLMError("authentication", False, "Anthropic API key was rejected.")
+        return LLMError(
+            "authentication",
+            False,
+            "Anthropic rejected the API key. Open Settings and replace the "
+            "Anthropic API key.",
+        )
     if status == 403 or "permission" in class_name or "forbidden" in class_name:
-        return LLMError("permission", False, "Anthropic API key was rejected.")
+        return LLMError(
+            "permission",
+            False,
+            "The Anthropic API key does not have permission to use this model. "
+            "Open Settings and replace the key.",
+        )
     if (
         status in {400, 404}
         or "badrequest" in class_name
@@ -105,9 +116,14 @@ def _map_error(error: Exception) -> LLMError:
         return LLMError(
             "request",
             False,
-            "Request rejected; check llm.model.",
+            "Claude rejected the request. Open Settings and check the Claude "
+            "model name.",
         )
-    return LLMError("unknown", False, "Claude request failed.")
+    return LLMError(
+        "unknown",
+        False,
+        "Claude could not complete the request. Please try again.",
+    )
 
 
 class AnthropicClient:

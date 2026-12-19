@@ -151,6 +151,8 @@ class ListeningSession:
         self._startup_started_mono = 0.0
         self.voice: VoiceController | None = None
         self.startup_phase = "not_started"
+        self._answer_context: ConversationContext | None = None
+        self._answer_prompt: ModePrompt | None = None
 
     def _set_startup_phase(self, phase: str) -> None:
         if not self._startup_started_mono:
@@ -192,6 +194,8 @@ class ListeningSession:
             self._set_startup_phase("prompt")
             prompt = load_prompt(self.config_path, self.config.llm.mode)
             context = ConversationContext(self.config.llm.context_turns)
+            self._answer_context = context
+            self._answer_prompt = prompt
             self._set_startup_phase("aggregator")
             self.aggregator = TurnAggregator(
                 self.bus,
@@ -372,6 +376,34 @@ class ListeningSession:
             auto_answer=self.config.detect.auto_answer,
         )
         self.service.start()
+
+    async def refresh_answer_service(self) -> bool:
+        """Rebuild the Anthropic client after credential changes."""
+        setup_task = self._answer_setup_task
+        if setup_task is not None and not setup_task.done():
+            setup_task.cancel()
+        if setup_task is not None and setup_task is not asyncio.current_task():
+            await asyncio.gather(setup_task, return_exceptions=True)
+        self._answer_setup_task = None
+
+        service = self.service
+        self.service = None
+        if service is not None:
+            await service.close()
+
+        context = self._answer_context
+        prompt = self._answer_prompt
+        if context is None or prompt is None:
+            self.bus.publish(
+                StatusChanged(
+                    "llm",
+                    "disabled",
+                    "The listening session is not ready for Claude answers.",
+                )
+            )
+            return False
+        await self._create_answer_service(context, prompt)
+        return self.service is not None
 
     def _subscribe_answer_gate(self) -> None:
         if self.aggregator is None or self._gate_subscribed:

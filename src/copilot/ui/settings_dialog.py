@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..config import AppConfig
+from ..events import ErrorEvent
 from ..secrets import api_key_source, delete_api_key, set_api_key
 from ..stt.usage import DeepgramUsageStore, UsageLedgerError
 
@@ -136,6 +137,7 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         body = QWidget()
+        body.setObjectName("settingsBody")
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(0, 0, 0, 0)
         body_layout.addLayout(form)
@@ -144,6 +146,7 @@ class SettingsDialog(QDialog):
         body_layout.addWidget(self.apply_notice)
 
         scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(body)
@@ -238,6 +241,8 @@ class SettingsDialog(QDialog):
                 f"The key was saved, but {source} has higher precedence and will be used.",
             )
         self._refresh_key_status()
+        if name == "ANTHROPIC_API_KEY":
+            self._refresh_llm()
 
     def _delete_key(self, name: str) -> None:
         try:
@@ -246,6 +251,35 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Could not remove API key", str(error))
             return
         self._refresh_key_status()
+        if name == "ANTHROPIC_API_KEY":
+            self._refresh_llm()
+
+    def _refresh_llm(self) -> None:
+        try:
+            future = self.runtime.refresh_llm()
+        except Exception:
+            self.runtime.event_bus.publish(
+                ErrorEvent(
+                    "llm",
+                    "The Anthropic key could not be applied.",
+                    True,
+                )
+            )
+            return
+
+        def completed(result) -> None:
+            try:
+                result.result()
+            except Exception:
+                self.runtime.event_bus.publish(
+                    ErrorEvent(
+                        "llm",
+                        "The Anthropic key could not be applied.",
+                        True,
+                    )
+                )
+
+        future.add_done_callback(completed)
 
     def _save(self) -> None:
         overrides = {

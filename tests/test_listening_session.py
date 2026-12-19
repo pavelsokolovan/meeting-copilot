@@ -92,6 +92,55 @@ async def test_answer_service_setup_starts_and_publishes_ready(monkeypatch):
     await session.service.close()
 
 
+@pytest.mark.asyncio
+async def test_refresh_answer_service_applies_new_anthropic_key(monkeypatch):
+    bus = EventBus()
+    current_key = {"value": "old-key"}
+    clients = []
+    monkeypatch.setattr(
+        "copilot.session.get_anthropic_api_key",
+        lambda _path: current_key["value"],
+    )
+
+    class FakeClient:
+        def __init__(self, key):
+            self.key = key
+            self.closed = False
+            clients.append(self)
+
+        async def close(self):
+            self.closed = True
+
+    from copilot.llm.context import ConversationContext
+    from copilot.llm.prompts import ModePrompt
+
+    session = ListeningSession(
+        load_config(),
+        "config.toml",
+        bus,
+        SessionContext(),
+        client_factory=FakeClient,
+    )
+    session._answer_context = ConversationContext(2)
+    session._answer_prompt = ModePrompt(
+        "meeting_copilot",
+        "Answer briefly.",
+    )
+    await session._create_answer_service(
+        session._answer_context,
+        session._answer_prompt,
+    )
+
+    current_key["value"] = "new-key"
+    refreshed = await session.refresh_answer_service()
+
+    assert refreshed is True
+    assert clients[0].closed
+    assert clients[1].key == "new-key"
+    assert session.service is not None
+    await session.service.close()
+
+
 def test_clear_session_resets_runtime_owned_context_and_pending_data():
     context = SessionContext()
     context.add_text("Session note")

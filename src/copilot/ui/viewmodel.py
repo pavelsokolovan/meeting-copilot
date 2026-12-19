@@ -439,9 +439,20 @@ class OverlayViewModel:
                     card.status = "refused"
                     card.active = False
                 else:
-                    suffix = "cancelled" if event.reason == "cancelled" else "failed"
-                    card.answer += f"\n({suffix})"
-                    card.status = suffix
+                    if event.reason == "cancelled":
+                        card.answer += "\n(Cancelled)"
+                        card.status = "cancelled"
+                    else:
+                        message = (
+                            state.error
+                            if state._error_component == "llm" and state.error
+                            else "Claude could not complete the request. "
+                            "Please try again."
+                        )
+                        card.answer = (
+                            f"{card.answer}\n\n{message}".strip()
+                        )
+                        card.status = "failed"
                     card.active = False
                 if event.question_id == state.selected_question_id:
                     self._sync_selected()

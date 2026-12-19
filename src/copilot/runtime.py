@@ -335,6 +335,18 @@ class CoreRuntime:
     def set_mode(self, mode: str) -> None:
         self._dispatch(self._set_mode(mode))
 
+    def refresh_llm(self) -> Future:
+        return self._submit(self._refresh_llm())
+
+    async def _refresh_llm(self) -> bool:
+        if self._command_lock is None:
+            return False
+        async with self._command_lock:
+            session = self._session
+            if session is None:
+                return False
+            return await session.refresh_answer_service()
+
     async def _set_mode(self, mode: str) -> None:
         if mode not in {
             "meeting_copilot",

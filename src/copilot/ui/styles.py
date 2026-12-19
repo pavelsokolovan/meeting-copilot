@@ -14,6 +14,10 @@ DANGER = "#ff9b9b"
 APP_STYLE = f"""
 QWidget {{ color: {TEXT}; font-family: Segoe UI; }}
 QDialog, QMainWindow {{ background: {WINDOW}; border-radius: 14px; }}
+QScrollArea, QScrollArea > QWidget, QScrollArea#settingsScroll,
+QScrollArea#settingsScroll > QWidget, QWidget#settingsBody {{
+  background: {WINDOW};
+}}
 QLabel#status {{ font-size: 16px; font-weight: 600; }}
 QLabel#statusDot {{ color: {MUTED}; }}
 QLabel#statusDot[dot_status="starting"], QLabel#statusDot[dot_status="paused"],
