@@ -44,8 +44,13 @@ def test_settings_dialog_sections_can_be_persisted(tmp_path):
     store.save_overrides(
         {
             "ui": {"font_size": 12, "opacity": 0.9},
+            "voice": {"mode": "always"},
             "privacy": {"allow_transcript_logging": False},
             "performance": {"process_priority": "below_normal"},
+            "transcript": {
+                "save_by_default": True,
+                "folder": r"C:\Users\Test\Documents\Transcripts",
+            },
         }
     )
 
@@ -55,8 +60,11 @@ def test_settings_dialog_sections_can_be_persisted(tmp_path):
 
     assert config.ui.font_size == 12
     assert config.ui.opacity == 0.9
+    assert config.voice.mode == "always"
     assert config.privacy.allow_transcript_logging is False
     assert config.performance.process_priority == "below_normal"
+    assert config.transcript.save_by_default is True
+    assert config.transcript.folder == r"C:\Users\Test\Documents\Transcripts"
 
 
 def test_corrupt_settings_are_renamed_and_defaults_are_used(tmp_path):
@@ -98,6 +106,14 @@ def test_answer_height_is_saved_and_invalid_value_is_rejected(tmp_path):
     for invalid in (119, 401, "200", 200.5):
         with pytest.raises(ValueError):
             store.save_layout({"answer_height": invalid})
+
+
+def test_always_on_microphone_warning_is_remembered(tmp_path):
+    store = UserSettingsStore(tmp_path / "ui-settings.json")
+
+    assert not store.mic_warning_acknowledged()
+    store.acknowledge_mic_warning()
+    assert UserSettingsStore(tmp_path / "ui-settings.json").mic_warning_acknowledged()
 
 
 def test_invalid_config_override_is_reported_and_ignored(tmp_path):

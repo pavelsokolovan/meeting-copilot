@@ -18,12 +18,14 @@ from .paths import user_dir
 
 _OVERRIDE_FIELDS = {
     "audio": {"output_device"},
+    "voice": {"mode"},
     "stt": {"backend", "language", "auto_detect_language", "local"},
     "detect": {"auto_answer"},
     "llm": {"model", "mode"},
     "ui": {"font_size", "opacity"},
     "privacy": {"allow_transcript_logging"},
     "performance": {"process_priority"},
+    "transcript": {"save_by_default", "folder"},
 }
 _GEOMETRY_FIELDS = {"x", "y", "width", "height"}
 _LAYOUT_FIELDS = {"answer_height"}
@@ -158,6 +160,17 @@ class UserSettingsStore:
         self.load()
         self.layout = cleaned_layout
         self._save()
+
+    def mic_warning_acknowledged(self) -> bool:
+        return self._mic_warning_path().is_file()
+
+    def acknowledge_mic_warning(self) -> None:
+        path = self._mic_warning_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("acknowledged\n", encoding="utf-8")
+
+    def _mic_warning_path(self) -> Path:
+        return self.path.with_name("always-on-mic-warning-seen")
 
     def _save(self) -> None:
         payload = {

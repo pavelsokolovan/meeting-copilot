@@ -115,10 +115,27 @@ class CoreRuntime:
         with self._state_lock:
             self._session = session
 
-    def start_listening(self) -> Future:
-        return self._submit(self._start_listening())
+    def start_listening(
+        self,
+        *,
+        transcript_enabled: bool | None = None,
+        transcript_folder: str = "",
+        mic_mode: str | None = None,
+    ) -> Future:
+        return self._submit(
+            self._start_listening(
+                transcript_enabled,
+                transcript_folder,
+                mic_mode,
+            )
+        )
 
-    async def _start_listening(self) -> None:
+    async def _start_listening(
+        self,
+        transcript_enabled: bool | None = None,
+        transcript_folder: str = "",
+        mic_mode: str | None = None,
+    ) -> None:
         if self._command_lock is None:
             raise RuntimeError("Core runtime is not initialized.")
         started = time.monotonic()
@@ -127,11 +144,19 @@ class CoreRuntime:
                 return
             _logger.info("Listening start requested")
             self._set_session(None)
+            transcript_options = {}
+            if transcript_enabled is not None:
+                transcript_options["transcript_enabled"] = transcript_enabled
+            if transcript_folder:
+                transcript_options["transcript_folder"] = transcript_folder
+            if mic_mode is not None:
+                transcript_options["mic_mode"] = mic_mode
             session = self._session_factory(
                 self.config,
                 self.config_path,
                 self.event_bus,
                 self.session_context,
+                **transcript_options,
                 **self._session_options,
             )
             self._set_session(session)
@@ -303,6 +328,39 @@ class CoreRuntime:
                 self._session.stop_voice()
 
         return self._submit(stop())
+
+    def toggle_mic_muted(self) -> Future:
+        async def toggle() -> bool:
+            session = self._session
+            return bool(session and session.toggle_mic_muted())
+
+        return self._submit(toggle())
+
+    def set_mic_mode(self, mode: str) -> Future:
+        async def update() -> bool:
+            session = self._session
+            if session is None:
+                return False
+            return await session.set_mic_mode(mode)
+
+        return self._submit(update())
+
+    def set_transcript_enabled(self, enabled: bool, folder: str = "") -> Future:
+        async def update() -> bool:
+            session = self._session
+            return bool(
+                session
+                and session.set_transcript_enabled(enabled, folder)
+            )
+
+        return self._submit(update())
+
+    def retry_transcript(self) -> Future:
+        async def retry() -> bool:
+            session = self._session
+            return bool(session and session.retry_transcript())
+
+        return self._submit(retry())
 
     def force_answer(self) -> Future:
         async def force() -> bool:

@@ -168,6 +168,7 @@ def run_overlay(foundation) -> int:
             or config.llm.model != previous.llm.model
         )
         mode_changed = config.llm.mode != previous.llm.mode
+        mic_mode_changed = config.voice.mode != previous.voice.mode
         restart_accepted = False
         if active and language_changed:
             _track_future(runtime.restart(config=config), bus=foundation.event_bus)
@@ -188,6 +189,8 @@ def run_overlay(foundation) -> int:
                 restart_accepted = True
         if mode_changed and not restart_accepted:
             runtime.set_mode(config.llm.mode)
+        if mic_mode_changed and active:
+            _track_future(runtime.set_mic_mode(config.voice.mode), bus=foundation.event_bus)
 
     def show_notes() -> None:
         window_ref["window"]._show_notes()

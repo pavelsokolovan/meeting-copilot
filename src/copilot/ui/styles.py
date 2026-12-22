@@ -71,6 +71,7 @@ QPushButton#primaryButton, QPushButton#askButton {{
   background: {PRIMARY}; color: {PRIMARY_TEXT}; font-weight: bold;
 }}
 QPushButton[recording="true"] {{ background: {DANGER}; color: {WINDOW}; font-weight: bold; }}
+QPushButton[transcript_error="true"] {{ color: {DANGER}; }}
 QFrame#footer QPushButton {{
   min-height: 24px; max-height: 24px; padding-top: 6px; padding-bottom: 6px;
 }}

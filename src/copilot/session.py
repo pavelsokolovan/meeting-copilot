@@ -39,7 +39,9 @@ from .stt.pump import pump_audio
 from .vad import frame_rms
 from .session_log import SessionLog
 from .metrics import MetricsCollector
+from .mic_stream import ContinuousMicController
 from .paths import user_dir
+from .transcript import TranscriptRecorder
 from .voice import VoiceController
 
 
@@ -126,6 +128,11 @@ class ListeningSession:
         client_factory: Callable[[str], LLMClient] | None = None,
         device_enumerator: Callable[[], list] = enumerate_devices,
         voice_controller_factory: Callable[..., VoiceController] = VoiceController,
+        transcript_enabled: bool | None = None,
+        transcript_folder: str = "",
+        transcript_recorder_factory: Callable[..., TranscriptRecorder] = TranscriptRecorder,
+        mic_controller_factory: Callable[..., ContinuousMicController] = ContinuousMicController,
+        mic_mode: str | None = None,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -136,6 +143,17 @@ class ListeningSession:
         self.client_factory = client_factory or AnthropicClient
         self.device_enumerator = device_enumerator
         self.voice_controller_factory = voice_controller_factory
+        self.transcript_enabled = (
+            config.transcript.save_by_default
+            if transcript_enabled is None
+            else transcript_enabled
+        )
+        self.transcript_folder = transcript_folder or config.transcript.folder
+        self.transcript_recorder_factory = transcript_recorder_factory
+        self.mic_controller_factory = mic_controller_factory
+        if mic_mode not in {None, "hold", "always"}:
+            raise ValueError("mic_mode must be hold or always")
+        self.mic_mode = mic_mode or config.voice.mode
         self.manager: STTManager | None = None
         self.aggregator: TurnAggregator | None = None
         self.service: AnswerService | None = None
@@ -150,9 +168,11 @@ class ListeningSession:
         self._session_id: str | None = None
         self._startup_started_mono = 0.0
         self.voice: VoiceController | None = None
+        self.mic: ContinuousMicController | None = None
         self.startup_phase = "not_started"
         self._answer_context: ConversationContext | None = None
         self._answer_prompt: ModePrompt | None = None
+        self.transcript_recorder: TranscriptRecorder | None = None
 
     def _set_startup_phase(self, phase: str) -> None:
         if not self._startup_started_mono:
@@ -182,6 +202,13 @@ class ListeningSession:
                 language=self.config.stt.language,
                 auto_detect_language=self.config.stt.auto_detect_language,
                 backend=self.config.stt.backend,
+            )
+            self.transcript_recorder = self.transcript_recorder_factory(
+                self.bus
+            )
+            self.transcript_recorder.set_enabled(
+                self.transcript_enabled,
+                self.transcript_folder,
             )
             from .session_log import default_sessions_directory
 
@@ -245,6 +272,15 @@ class ListeningSession:
                 self.aggregator,
                 session_log=self._session_log,
             )
+            if self.mic_mode == "always":
+                self.mic = self.mic_controller_factory(
+                    self.config,
+                    self.bus,
+                    self.manager,
+                    self.aggregator,
+                    session_log=self._session_log,
+                )
+                self.mic.start()
             self.miss_recorder = MissRecorder(
                 self.bus,
                 user_dir() / "local" / "misses.jsonl",
@@ -466,6 +502,9 @@ class ListeningSession:
             if self.voice is not None:
                 await self.voice.close()
                 self.voice = None
+            if self.mic is not None:
+                await self.mic.close()
+                self.mic = None
             if self.controlled is not None:
                 self.controlled.stop()
             task = self._pump_task
@@ -482,6 +521,9 @@ class ListeningSession:
         if self.voice is not None:
             await self.voice.close()
             self.voice = None
+        if self.mic is not None:
+            await self.mic.close()
+            self.mic = None
         if self.controlled is not None:
             self.controlled.stop()
         task = self._pump_task
@@ -493,6 +535,9 @@ class ListeningSession:
         if self.voice is not None:
             await self.voice.close()
             self.voice = None
+        if self.mic is not None:
+            await self.mic.close()
+            self.mic = None
         answer_setup_task = self._answer_setup_task
         if answer_setup_task is not None:
             self._answer_setup_task = None
@@ -519,6 +564,9 @@ class ListeningSession:
         if self.miss_recorder is not None:
             self.miss_recorder.close()
             self.miss_recorder = None
+        if self.transcript_recorder is not None:
+            self.transcript_recorder.close()
+            self.transcript_recorder = None
         if self._gate_subscribed:
             self.bus.unsubscribe(AnswerStarted, self._answer_started)
             self.bus.unsubscribe(AnswerDone, self._answer_done)
@@ -568,6 +616,8 @@ class ListeningSession:
         if self.controlled is None:
             return False
         self.controlled.pause()
+        if self.mic is not None:
+            self.mic.pause()
         self.bus.publish(StatusChanged("session", "paused", ""))
         return True
 
@@ -575,6 +625,8 @@ class ListeningSession:
         if self.controlled is None:
             return False
         self.controlled.resume()
+        if self.mic is not None:
+            self.mic.resume()
         self.bus.publish(StatusChanged("session", "listening", ""))
         return True
 
@@ -590,14 +642,65 @@ class ListeningSession:
             self.miss_recorder.clear()
 
     def start_voice(self) -> bool:
+        if self.mic_mode != "hold":
+            return False
         if self.voice is None or self.manager is None or self.aggregator is None:
             return False
         return self.voice.start()
 
     def stop_voice(self) -> None:
-        if self.voice is not None:
+        if self.mic_mode == "hold" and self.voice is not None:
             self.voice.release()
+
+    def toggle_mic_muted(self) -> bool:
+        mic = self.mic
+        if self.mic_mode != "always" or mic is None:
+            return False
+        mic.toggle_muted()
+        return True
+
+    async def set_mic_mode(self, mode: str) -> bool:
+        if mode not in {"hold", "always"} or mode == self.mic_mode:
+            return mode == self.mic_mode
+        mic = self.mic
+        self.mic = None
+        if mic is not None:
+            await mic.close()
+        self.mic_mode = mode
+        if mode == "always":
+            if self.voice is not None:
+                await self.voice.close()
+            if self.manager is None or self.aggregator is None:
+                return False
+            controller = self.mic_controller_factory(
+                self.config,
+                self.bus,
+                self.manager,
+                self.aggregator,
+                session_log=self._session_log,
+            )
+            self.mic = controller
+            return controller.start()
+        self.bus.publish(StatusChanged("mic", "hold", ""))
+        return True
 
     def set_documents(self, documents: tuple[ContextDocument, ...]) -> None:
         if self.service is not None:
             self.service.set_documents(documents)
+
+    def set_transcript_enabled(self, enabled: bool, folder: str = "") -> bool:
+        recorder = self.transcript_recorder
+        if recorder is None:
+            return False
+        recorder.set_enabled(enabled, folder)
+        self.transcript_enabled = enabled
+        if folder.strip():
+            self.transcript_folder = folder
+        return True
+
+    def retry_transcript(self) -> bool:
+        recorder = self.transcript_recorder
+        if recorder is None:
+            return False
+        recorder.retry()
+        return True

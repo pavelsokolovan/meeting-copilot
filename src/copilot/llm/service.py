@@ -109,13 +109,9 @@ class AnswerService:
         # Snapshot history in the synchronous event handler before any task yields.
         history = self.context.history_before(
             question.turn_id,
+            exclude_turn_ids=question.exclude_turn_ids,
             limit=self.settings.context_turns,
         )
-        excluded_turns = set(question.exclude_turn_ids)
-        if excluded_turns:
-            history = tuple(
-                turn for turn in history if turn.turn_id not in excluded_turns
-            )
         answer_input = _AnswerInput(
             question=question,
             history=history,

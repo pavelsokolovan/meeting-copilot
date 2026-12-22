@@ -32,6 +32,30 @@ def test_character_limit_drops_old_turns_without_truncating():
     assert context.render((latest,)) == "THEM: new latest turn long"
 
 
+def test_consecutive_microphone_turns_use_one_context_slot():
+    context = ConversationContext(max_turns=2)
+    first = context.add_turn("THEM", "Question?", 0, 1)
+    context.add_turn("ME", "Yes.", 1, 2)
+    context.add_turn("ME", "One moment.", 2, 3)
+    question = context.add_turn("THEM", "Anything else?", 3, 4)
+
+    history = context.history_before(question.turn_id)
+
+    assert history[0] == first
+    assert [(turn.speaker, turn.text) for turn in history[1:]] == [
+        ("ME", "Yes. One moment.")
+    ]
+
+    without_latest = context.history_before(
+        question.turn_id,
+        exclude_turn_ids=(3,),
+    )
+    assert [(turn.speaker, turn.text) for turn in without_latest] == [
+        ("THEM", "Question?"),
+        ("ME", "Yes."),
+    ]
+
+
 def test_reset_and_argument_validation():
     context = ConversationContext(max_turns=1)
     context.add_turn("ME", "hello", 0, 1)

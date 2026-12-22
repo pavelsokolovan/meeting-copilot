@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -27,6 +28,8 @@ from ..config import AppConfig
 from ..events import ErrorEvent
 from ..secrets import api_key_source, delete_api_key, set_api_key
 from ..stt.usage import DeepgramUsageStore, UsageLedgerError
+from ..transcript import default_transcript_folder
+from ..mic_stream import always_on_mic_available
 
 
 _LANGUAGES = ("pl", "en", "ru", "uk")
@@ -78,15 +81,49 @@ class SettingsDialog(QDialog):
         self.opacity.setRange(0.1, 1.0)
         self.opacity.setSingleStep(0.05)
         self.opacity.setValue(config.ui.opacity)
-        self.transcript_logging = QCheckBox("Save transcript text")
+        self.transcript_logging = QCheckBox(
+            "Save transcript text in the diagnostic session log"
+        )
         self.transcript_logging.setChecked(config.privacy.allow_transcript_logging)
+        self.save_transcripts_by_default = QCheckBox(
+            "Save transcripts by default"
+        )
+        self.save_transcripts_by_default.setChecked(
+            config.transcript.save_by_default
+        )
+        default_folder = (
+            config.transcript.folder or str(default_transcript_folder())
+        )
+        self.transcript_folder = QLineEdit(default_folder)
+        browse_transcript_folder = QPushButton("Browse…")
+        browse_transcript_folder.clicked.connect(
+            self._browse_transcript_folder
+        )
+        transcript_folder_row = QHBoxLayout()
+        transcript_folder_row.addWidget(self.transcript_folder, 1)
+        transcript_folder_row.addWidget(browse_transcript_folder)
         self.process_priority = self._combo(
             ("below_normal", "normal"),
             config.performance.process_priority,
         )
+        self.voice_mode = QComboBox()
+        self.voice_mode.addItem("Hold to talk", "hold")
+        self.voice_mode.addItem("Always on", "always")
+        self.voice_mode.setCurrentIndex(
+            self.voice_mode.findData(config.voice.mode)
+        )
+        if not always_on_mic_available():
+            self.voice_mode.model().item(1).setEnabled(False)
+            self.voice_mode.setCurrentIndex(
+                self.voice_mode.findData("hold")
+            )
+            self.voice_mode.setToolTip(
+                "Always on requires WebRTC VAD. Install the stt-local extra."
+            )
         form = QFormLayout()
         form.addRow("Version", QLabel(__version__))
         form.addRow("Audio output device", self.output)
+        form.addRow("My microphone", self.voice_mode)
         form.addRow("STT backend", self.backend)
         form.addRow("Whisper model (already downloaded)", self.local_model)
         form.addRow(self.auto_detect_language)
@@ -96,7 +133,12 @@ class SettingsDialog(QDialog):
         form.addRow("Auto-detect & send questions", self.auto_answer)
         form.addRow("Overlay font size", self.font_size)
         form.addRow("Overlay opacity", self.opacity)
-        form.addRow("Privacy", self.transcript_logging)
+        form.addRow("Diagnostic log", self.transcript_logging)
+        form.addRow(
+            "Transcript",
+            self.save_transcripts_by_default,
+        )
+        form.addRow("Transcript folder", transcript_folder_row)
         form.addRow("Process priority", self.process_priority)
         self.key_status = QLabel()
         self.key_status.setWordWrap(True)
@@ -184,6 +226,15 @@ class SettingsDialog(QDialog):
             )
         except UsageLedgerError as error:
             return f"Cloud usage ledger error: {error}"
+
+    def _browse_transcript_folder(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Choose transcript folder",
+            self.transcript_folder.text(),
+        )
+        if selected:
+            self.transcript_folder.setText(selected)
 
     def _begin_device_load(self) -> None:
         try:
@@ -282,6 +333,34 @@ class SettingsDialog(QDialog):
         future.add_done_callback(completed)
 
     def _save(self) -> None:
+        if self.voice_mode.currentData() == "always":
+            acknowledged = getattr(
+                self.store, "mic_warning_acknowledged", lambda: False
+            )
+            if not acknowledged():
+                choice = QMessageBox.information(
+                    self,
+                    "Use a headset",
+                    "Use a headset, or other people's voices may be recorded "
+                    "as yours.",
+                    QMessageBox.StandardButton.Ok
+                    | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Ok,
+                )
+                if choice != QMessageBox.StandardButton.Ok:
+                    return
+                acknowledge = getattr(
+                    self.store, "acknowledge_mic_warning", None
+                )
+                if acknowledge is not None:
+                    try:
+                        acknowledge()
+                    except OSError as error:
+                        QMessageBox.warning(
+                            self,
+                            "Could not remember warning",
+                            str(error),
+                        )
         overrides = {
             "audio": {"output_device": self.output.currentText()},
             "stt": {
@@ -290,6 +369,7 @@ class SettingsDialog(QDialog):
                 "auto_detect_language": self.auto_detect_language.isChecked(),
                 "local": {"model": self.local_model.text().strip()},
             },
+            "voice": {"mode": self.voice_mode.currentData()},
             "detect": {"auto_answer": self.auto_answer.currentText() == "Yes"},
             "llm": {
                 "model": self.llm_model.text().strip(),
@@ -304,6 +384,12 @@ class SettingsDialog(QDialog):
             },
             "performance": {
                 "process_priority": self.process_priority.currentText(),
+            },
+            "transcript": {
+                "save_by_default": (
+                    self.save_transcripts_by_default.isChecked()
+                ),
+                "folder": self.transcript_folder.text().strip(),
             },
         }
         try:

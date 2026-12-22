@@ -278,6 +278,73 @@ M9:
       skipped: 1
       xfailed: 2
       failures: []
+M15:
+  batch_id: "M15"
+  completed_tasks: ["M15.1", "M15.2", "M15.3", "M15.4", "M15.5", "M15.6"]
+  blocked_tasks: []
+  files_changed:
+    M15.1:
+      - file: "src/copilot/mic_stream.py"
+        change_type: "created"
+        description: "Added VAD phrase segmentation, bounded ordered transcription queue, mute/pause release, overflow handling and failure recovery."
+    M15.2:
+      - file: "src/copilot/detect/pipeline.py"
+        change_type: "modified"
+        description: "Added commit-at-transcription microphone turns that do not flush or detect remote questions."
+    M15.3:
+      - file: "src/copilot/session.py"
+        change_type: "modified"
+        description: "Wired hold/always modes, pause/resume state, shutdown draining and mid-session switching."
+    M15.4:
+      - file: "src/copilot/ui/overlay.py"
+        change_type: "modified"
+        description: "Added Start-screen and footer mode controls, mute states, headset warning and unavailable mode."
+    M15.5:
+      - file: "src/copilot/llm/context.py"
+        change_type: "modified"
+        description: "Compacts consecutive ME turns while preserving manual-selection exclusion."
+    M15.6:
+      - file: "tests/test_mic_stream.py"
+        change_type: "created"
+        description: "Covered segmentation, ordering, non-interference, release, overflow and repeated failures."
+  upstream_artifacts_consumed:
+    M15:
+      - artifact: "doc/spec/M15-always-on-mic.md"
+        used_for: "Always-on capture, queue limits, lifecycle, configuration and tests."
+      - artifact: "doc/spec/M14-M15-mocks.html"
+        used_for: "Start screen, Settings and footer microphone states."
+  traceability:
+    - requirement: "M15 phrase capture and ordered clip transcription"
+      task: "M15.1"
+      status: "completed"
+    - requirement: "M15 preserve pending remote turn"
+      task: "M15.2"
+      status: "completed"
+    - requirement: "M15 mode switching, pause and shutdown"
+      task: "M15.3"
+      status: "completed"
+    - requirement: "M15 Start, Settings and footer controls"
+      task: "M15.4"
+      status: "completed"
+    - requirement: "M15 compact consecutive ME context"
+      task: "M15.5"
+      status: "completed"
+    - requirement: "M15 regression and recovery coverage"
+      task: "M15.6"
+      status: "completed"
+  protocol_violation: false
+  errors: []
+  warnings:
+    - severity: "MEDIUM"
+      message: "A 30-minute participant-consented headset call and real CPU/usage measurement remain manual acceptance checks."
+  test_results:
+    M15:
+      command: "python -m pytest -q"
+      passed: 506
+      failed: 0
+      skipped: 1
+      xfailed: 2
+      failures: []
     M9.7:
       command: ".\\packaging\\build.ps1"
       passed: 1
@@ -535,4 +602,64 @@ M13:
       unpacked_mb: 196.3
       zip_mb: 83.9
       packaged_selftest_failures: 0
+      failures: []
+M14:
+  batch_id: "M14"
+  completed_tasks: ["M14.1", "M14.2", "M14.3", "M14.4", "M14.5"]
+  blocked_tasks: []
+  files_changed:
+    M14.1:
+      - file: "src/copilot/transcript.py"
+        change_type: "created"
+        description: "Added complete in-memory session capture and asynchronous UTF-8 BOM/CRLF file writing with retry and collision handling."
+    M14.2:
+      - file: "src/copilot/session.py"
+        change_type: "modified"
+        description: "Wired recorder lifecycle and runtime enable/retry operations into listening sessions."
+    M14.3:
+      - file: "src/copilot/ui/overlay.py"
+        change_type: "modified"
+        description: "Added Start-screen transcript options and active Heard saving/error menus."
+    M14.4:
+      - file: "src/copilot/ui/settings_dialog.py"
+        change_type: "modified"
+        description: "Added persisted default and transcript-folder Settings controls."
+    M14.5:
+      - file: "tests/test_transcript.py"
+        change_type: "created"
+        description: "Covered format, Unicode, backfill, full long lines, retry, disabled mode and file uniqueness."
+  upstream_artifacts_consumed:
+    M14:
+      - artifact: "doc/spec/M14-transcript-file.md"
+        used_for: "Recorder behavior, file format, settings, UI states and acceptance."
+      - artifact: "doc/spec/M14-M15-mocks.html"
+        used_for: "Start screen, Settings, saving menu and failed-save states."
+  traceability:
+    - requirement: "M14 complete transcript recorder and recovery"
+      task: "M14.1"
+      status: "completed"
+    - requirement: "M14 session lifecycle and transcript controls"
+      task: "M14.2"
+      status: "completed"
+    - requirement: "M14 Start screen and Heard UI"
+      task: "M14.3"
+      status: "completed"
+    - requirement: "M14 persisted settings and default Documents path"
+      task: "M14.4"
+      status: "completed"
+    - requirement: "M14 tests and privacy documentation"
+      task: "M14.5"
+      status: "completed"
+  protocol_violation: false
+  errors: []
+  warnings:
+    - severity: "MEDIUM"
+      message: "A real participant-consented call with live microphone and speech-to-text remains a manual acceptance check."
+  test_results:
+    M14:
+      command: "python -m pytest -q"
+      passed: 496
+      failed: 0
+      skipped: 1
+      xfailed: 2
       failures: []

@@ -447,6 +447,50 @@ class TurnAggregator:
         if self.on_turn is not None:
             self.on_turn(turn, None)
 
+    def commit_mic_turn(
+        self,
+        text: str,
+        lang: str,
+        t_start: float,
+        t_end: float,
+    ) -> ContextTurn | None:
+        """Commit continuous microphone speech without flushing remote audio."""
+        clean_text = " ".join(text.split())
+        if not has_words(clean_text):
+            return None
+        if lang not in {"pl", "en", "ru", "uk"}:
+            lang = self.language
+        with self._lock:
+            if not self._started or self._closed:
+                return None
+            self._turn_id += 1
+            turn_id = self._turn_id
+        turn = self.context.add_turn(
+            "ME",
+            clean_text,
+            t_start,
+            max(t_start, t_end),
+            turn_id=turn_id,
+        )
+        with self._lock:
+            self._turn_languages[turn.turn_id] = lang
+            self._turns.append(turn)
+            self._trim_turn_tracking_locked()
+        self.bus.publish(
+            TurnCommitted(
+                turn_id=turn.turn_id,
+                text=turn.text,
+                lang=lang,
+                t_start=turn.t_start,
+                t_end=turn.t_end,
+                outcome="voice",
+                speaker="ME",
+            )
+        )
+        if self.on_turn is not None:
+            self.on_turn(turn, None)
+        return turn
+
     def trigger_manual(self) -> bool:
         loop = self._loop
         if loop is None:

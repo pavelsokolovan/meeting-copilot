@@ -7,6 +7,9 @@ sample_rate = 16000
 max_record_s = 60
 min_record_s = 0.3
 tail_ms = 300
+mode = "hold"
+vad_silence_ms = 700
+max_phrase_s = 15
 
 [stt]
 backend = "auto"
@@ -61,6 +64,10 @@ regenerate = "ctrl+alt+r"
 [privacy]
 allow_transcript_logging = false
 keep_sessions = 30
+
+[transcript]
+save_by_default = false
+folder = ""
 
 [performance]
 process_priority = "below_normal"

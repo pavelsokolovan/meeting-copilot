@@ -235,6 +235,12 @@ class ViewState:
     no_audio_warning: bool = False
     can_force_answer: bool = False
     last_question: bool = False
+    transcript_state: str = "off"
+    transcript_path: str = ""
+    transcript_error: str = ""
+    mic_mode: str = "hold"
+    mic_state: str = "muted"
+    mic_notice: str = ""
     _low_level_since: float | None = field(default=None, repr=False)
     _transient_until: float | None = field(default=None, repr=False)
     _error_component: str | None = field(default=None, repr=False)
@@ -291,6 +297,9 @@ class OverlayViewModel:
                     state.no_audio_warning = False
                     state._low_level_since = None
                     state.llm_enabled = False
+                    state.transcript_state = "off"
+                    state.transcript_path = ""
+                    state.transcript_error = ""
                     state.status_text = "Starting…"
                 elif event.state == "listening":
                     state.status_text = "Listening"
@@ -357,6 +366,23 @@ class OverlayViewModel:
                 elif event.state != "idle":
                     state.voice_notice = ""
                     state._voice_notice_until = None
+            elif event.component == "transcript":
+                state.transcript_state = event.state
+                state.transcript_path = event.detail
+                if event.state in {"off", "saving"}:
+                    state.transcript_error = ""
+                    if state._error_component == "transcript":
+                        state.error = ""
+                        state.error_persistent = False
+                        state._error_component = None
+                        state._transient_until = None
+            elif event.component == "mic":
+                if event.state in {"hold", "always"}:
+                    state.mic_mode = event.state
+                else:
+                    state.mic_mode = "always"
+                    state.mic_state = event.state
+                state.mic_notice = event.detail
         elif isinstance(event, TranscriptPartial):
             state.partial = event.text
         elif isinstance(event, TranscriptFinal):
@@ -483,6 +509,9 @@ class OverlayViewModel:
             if not event.recoverable and event.component != "stt":
                 state.session_state = "error"
                 state.status_text = "Error"
+            if event.component == "transcript":
+                state.transcript_state = "error"
+                state.transcript_error = event.message
         return state
 
     def tick(self, *, now: float | None = None) -> ViewState:

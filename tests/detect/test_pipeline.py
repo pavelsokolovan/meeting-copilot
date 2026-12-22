@@ -227,9 +227,14 @@ async def test_manual_ask_actions_include_reserved_voice_turns():
         "I can confirm the launch date Please summarize the timeline"
     )
     assert questions[-1].exclude_turn_ids == (first_id, second_id)
-    assert [turn.speaker for turn in context.history_before(questions[-1].turn_id)] == [
-        "ME",
-        "ME",
+    assert [
+        (turn.speaker, turn.text)
+        for turn in context.history_before(questions[-1].turn_id)
+    ] == [
+        (
+            "ME",
+            "I can confirm the launch date Please summarize the timeline",
+        )
     ]
 
     assert aggregator.ask_turns((second_id,))

@@ -35,6 +35,9 @@ class VoiceSettings(BaseModel):
     max_record_s: float = Field(default=60, gt=0, le=3600)
     min_record_s: float = Field(default=0.3, gt=0, le=3600)
     tail_ms: int = Field(default=300, ge=0, le=10000)
+    mode: Literal["hold", "always"] = "hold"
+    vad_silence_ms: int = Field(default=700, gt=0, le=60000)
+    max_phrase_s: float = Field(default=15, gt=0, le=3600)
 
 
 class LocalSttSettings(BaseModel):
@@ -115,6 +118,13 @@ class PerformanceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     process_priority: Literal["below_normal", "normal"] = "below_normal"
+
+
+class TranscriptSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    save_by_default: bool = False
+    folder: str = ""
 
 
 class UiSettings(BaseModel):
@@ -248,6 +258,7 @@ class AppConfig(BaseModel):
     hotkeys: HotkeySettings = Field(default_factory=HotkeySettings)
     privacy: PrivacySettings = Field(default_factory=PrivacySettings)
     performance: PerformanceSettings = Field(default_factory=PerformanceSettings)
+    transcript: TranscriptSettings = Field(default_factory=TranscriptSettings)
 
     @model_validator(mode="after")
     def validate_all_hotkeys_unique(self) -> "AppConfig":

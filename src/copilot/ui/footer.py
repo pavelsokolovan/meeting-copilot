@@ -50,12 +50,15 @@ class PauseButton(QPushButton):
 class HoldButton(QPushButton):
     hold_started = Signal()
     hold_ended = Signal()
+    toggle_requested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__("", parent)
         self.setObjectName("micButton")
         self._holding = False
         self._voice_state = "idle"
+        self._mic_mode = "hold"
+        self._mic_state = "muted"
         self._started_at = 0.0
         self.setFixedHeight(36)
         self.setFlat(True)
@@ -83,7 +86,8 @@ class HoldButton(QPushButton):
         if previous == "recording" and state != "recording":
             self.end_hold()
         if state != "recording":
-            self.setText("")
+            if self._mic_mode == "hold":
+                self.setText("")
             self.timer.stop()
             self.setProperty("recording", "false")
         else:
@@ -92,9 +96,34 @@ class HoldButton(QPushButton):
         self.style().polish(self)
         self.update()
 
+    def set_mic_mode(self, mode: str, state: str) -> None:
+        self._mic_mode = mode
+        self._mic_state = state
+        if mode == "always":
+            self.setText(
+                "🎙 On"
+                if state == "on"
+                else "🎙 Unavailable"
+                if state == "unavailable"
+                else "🎙 Muted"
+            )
+            self.setAccessibleName(
+                "Mute microphone" if state == "on" else "Unmute microphone"
+            )
+            self.setToolTip(self.accessibleName())
+        else:
+            self.setText("")
+            self.setAccessibleName("Hold to record your reply")
+            self.setToolTip("Hold to record your reply")
+        self.setProperty("recording", "true" if mode == "always" and state == "on" else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
     def mousePressEvent(self, event) -> None:
         if (
             event.button() == Qt.MouseButton.LeftButton
+            and self._mic_mode == "hold"
             and not self._holding
         ):
             self._holding = True
@@ -105,7 +134,13 @@ class HoldButton(QPushButton):
         pass
 
     def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._mic_mode == "always":
+            self.setDown(False)
+            if self.isEnabled():
+                self.toggle_requested.emit()
+        else:
             self.end_hold()
 
     def end_hold(self) -> None:
@@ -125,7 +160,10 @@ class HoldButton(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        recording = self._voice_state == "recording"
+        recording = (
+            self._voice_state == "recording"
+            or (self._mic_mode == "always" and self._mic_state == "on")
+        )
         if not self.isEnabled():
             background = WINDOW
             foreground = MUTED
@@ -203,6 +241,10 @@ class OverlayFooter(QFrame):
         self.start_button.setObjectName("primaryButton")
         self.mic_button = HoldButton()
         self.mic_button.setFixedWidth(68)
+        self.mic_mode_button = QPushButton("▾")
+        self.mic_mode_button.setAccessibleName("Microphone mode")
+        self.mic_mode_button.setToolTip("Microphone mode")
+        self.mic_mode_button.setFixedWidth(28)
         self.pause_button = PauseButton()
         self.pause_button.setAccessibleName("Pause")
         self.pause_button.setToolTip("Pause")
@@ -215,6 +257,7 @@ class OverlayFooter(QFrame):
             self.type_button,
             self.start_button,
             self.mic_button,
+            self.mic_mode_button,
             self.pause_button,
             self.stop_listening_button,
         ):
@@ -225,6 +268,7 @@ class OverlayFooter(QFrame):
         self.row.addWidget(self.start_button, 3)
         self.row.addWidget(self.type_button, 2)
         self.row.addWidget(self.mic_button, 0)
+        self.row.addWidget(self.mic_mode_button, 0)
         self.row.addWidget(self.pause_button, 1)
         self.row.addWidget(self.stop_listening_button, 2)
         root.addLayout(self.row)
@@ -283,10 +327,20 @@ class OverlayFooter(QFrame):
         self.mic_button.setVisible(listening)
         self.mic_button.setEnabled(
             listening
-            and getattr(state, "voice_state", "idle") != "transcribing"
+            and (
+                getattr(state, "mic_mode", "hold") == "always"
+                and getattr(state, "mic_state", "muted") != "unavailable"
+                or getattr(state, "mic_mode", "hold") == "hold"
+                and getattr(state, "voice_state", "idle") != "transcribing"
+            )
             and not busy
         )
+        mic_mode = getattr(state, "mic_mode", "hold")
+        mic_state = getattr(state, "mic_state", "muted")
+        self.mic_button.set_mic_mode(mic_mode, mic_state)
         self.mic_button.set_voice_state(getattr(state, "voice_state", "idle"))
+        self.mic_mode_button.setVisible(listening)
+        self.mic_mode_button.setEnabled(not busy)
         if idle or error:
             self.ask_last_button.hide()
             self.last_two_button.hide()
@@ -294,6 +348,7 @@ class OverlayFooter(QFrame):
             self.pause_button.hide()
             self.stop_listening_button.hide()
             self.mic_button.hide()
+            self.mic_mode_button.hide()
         llm_enabled = state.llm_enabled
         for button in (self.ask_last_button, self.last_two_button, self.last_three_button):
             button.setEnabled(llm_enabled)

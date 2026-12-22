@@ -173,6 +173,37 @@ def test_session_clear_removes_transcript_answer_and_selection():
     assert model.turn_list.selection == ("", (), "en")
 
 
+def test_transcript_file_status_and_failure_are_visible():
+    model = OverlayViewModel()
+    model.apply(StatusChanged("transcript", "saving", r"C:\Meetings\call.txt"))
+    assert model.state.transcript_state == "saving"
+    assert model.state.transcript_path == r"C:\Meetings\call.txt"
+
+    model.apply(ErrorEvent("transcript", "Cannot write the file.", True))
+    assert model.state.transcript_state == "error"
+    assert model.state.transcript_error == "Cannot write the file."
+
+    model.apply(StatusChanged("transcript", "saving", r"C:\Meetings\call.txt"))
+    assert model.state.transcript_state == "saving"
+    assert model.state.transcript_error == ""
+    assert model.state.error == ""
+
+
+def test_always_on_microphone_status_is_separate_from_voice():
+    model = OverlayViewModel()
+    model.apply(StatusChanged("voice", "idle", ""))
+    model.apply(StatusChanged("mic", "on", ""))
+    model.apply(StatusChanged("mic", "muted", "Mic muted. Click it to unmute."))
+
+    assert model.state.voice_state == "idle"
+    assert model.state.mic_mode == "always"
+    assert model.state.mic_state == "muted"
+    assert model.state.mic_notice == "Mic muted. Click it to unmute."
+
+    model.apply(StatusChanged("mic", "hold", ""))
+    assert model.state.mic_mode == "hold"
+
+
 def test_keeps_only_the_latest_question_and_answer():
     model = OverlayViewModel()
     for question_id in range(1, 5):

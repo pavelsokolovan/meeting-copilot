@@ -11,7 +11,9 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -40,6 +42,8 @@ from .viewmodel import OverlayViewModel
 from ..events import ErrorEvent, SessionCleared, StatusChanged
 from ..events import AnswerPainted
 from ..llm.session_context import SessionContext
+from ..transcript import default_transcript_folder
+from ..mic_stream import always_on_mic_available
 
 
 _MODES = ("meeting_copilot", "sales", "language_helper", "interview_practice", "notes")
@@ -113,6 +117,19 @@ class OverlayWindow(QMainWindow):
         self._start_timeout_timer.setInterval(50000)
         self._start_timeout_timer.timeout.connect(self._cancel_stuck_start)
         self._session_clock_start: datetime | None = None
+        self._session_transcript_folder = (
+            self.config.transcript.folder or str(default_transcript_folder())
+        )
+        self._session_mic_mode = (
+            self.config.voice.mode
+            if always_on_mic_available()
+            else "hold"
+        )
+        warning_acknowledged = getattr(
+            self.store, "mic_warning_acknowledged", lambda: False
+        )
+        self._always_on_warning_shown = bool(warning_acknowledged())
+        self.view_model.state.mic_mode = self._session_mic_mode
         self.demo_mode = False
         self._notes_card_visible = False
         self._dismissed_banner_text = ""
@@ -516,6 +533,70 @@ class OverlayWindow(QMainWindow):
         self.heard.contextMenuRequested.connect(self._show_transcript_menu)
         self.heard.hover_changed.connect(self.view_model.turn_list.set_hovered)
         self.heard.verticalScrollBar().valueChanged.connect(self._on_transcript_scroll)
+        heard_header = QHBoxLayout()
+        heard_header.setContentsMargins(8, 6, 8, 0)
+        self.heard_title = QLabel("Heard")
+        self.heard_title.setObjectName("muted")
+        self.transcript_save_button = QPushButton("Save")
+        self.transcript_save_button.setAccessibleName("Transcript file saving")
+        self.transcript_save_button.clicked.connect(
+            self._transcript_save_button_clicked
+        )
+        heard_header.addWidget(self.heard_title)
+        heard_header.addStretch(1)
+        heard_header.addWidget(self.transcript_save_button)
+        heard_layout.addLayout(heard_header)
+        self.start_transcript_panel = QFrame()
+        self.start_transcript_panel.setObjectName("startTranscriptPanel")
+        start_transcript_layout = QVBoxLayout(self.start_transcript_panel)
+        start_transcript_layout.setContentsMargins(8, 2, 8, 6)
+        mic_mode_row = QHBoxLayout()
+        mic_mode_label = QLabel("My microphone")
+        self.mic_mode_selector = QComboBox()
+        self.mic_mode_selector.addItem("Hold to talk", "hold")
+        self.mic_mode_selector.addItem("Always on", "always")
+        self.mic_mode_selector.setCurrentIndex(
+            self.mic_mode_selector.findData(self._session_mic_mode)
+        )
+        if not always_on_mic_available():
+            self.mic_mode_selector.model().item(1).setEnabled(False)
+            self.mic_mode_selector.setCurrentIndex(
+                self.mic_mode_selector.findData("hold")
+            )
+            self.mic_mode_selector.setToolTip(
+                "Always on is unavailable because WebRTC VAD is not installed."
+            )
+        self.mic_mode_selector.activated.connect(
+            self._start_mic_mode_changed
+        )
+        mic_mode_row.addWidget(mic_mode_label)
+        mic_mode_row.addWidget(self.mic_mode_selector, 1)
+        start_transcript_layout.addLayout(mic_mode_row)
+        self.save_transcript_checkbox = QCheckBox(
+            "Save transcript to file"
+        )
+        self.save_transcript_checkbox.setChecked(
+            self.config.transcript.save_by_default
+        )
+        self.start_transcript_folder = QLabel(
+            self._session_transcript_folder
+        )
+        self.start_transcript_folder.setObjectName("muted")
+        self.start_transcript_folder.setToolTip(
+            self._session_transcript_folder
+        )
+        self.change_transcript_folder_button = QPushButton("Change…")
+        self.change_transcript_folder_button.clicked.connect(
+            self._choose_start_transcript_folder
+        )
+        transcript_folder_row = QHBoxLayout()
+        transcript_folder_row.addWidget(self.start_transcript_folder, 1)
+        transcript_folder_row.addWidget(
+            self.change_transcript_folder_button
+        )
+        start_transcript_layout.addWidget(self.save_transcript_checkbox)
+        start_transcript_layout.addLayout(transcript_folder_row)
+        heard_layout.addWidget(self.start_transcript_panel)
         heard_layout.addWidget(self.heard, 1)
         self.partial_label = QLabel()
         self.partial_label.setObjectName("liveTranscript")
@@ -589,6 +670,7 @@ class OverlayWindow(QMainWindow):
         self.start_button = self.footer.start_button
         self.pause_button = self.footer.pause_button
         self.mic_button = self.footer.mic_button
+        self.mic_mode_button = self.footer.mic_mode_button
         self.stop_listening_button = self.footer.stop_listening_button
         self.ask_last_button.setToolTip(self._hotkey_tooltip(
             "Ask the last line.", self.config.hotkeys.ask_last_one
@@ -624,6 +706,8 @@ class OverlayWindow(QMainWindow):
         self.pause_button.clicked.connect(self._toggle_pause)
         self.mic_button.hold_started.connect(self._start_voice)
         self.mic_button.hold_ended.connect(self._stop_voice)
+        self.mic_button.toggle_requested.connect(self._toggle_mic_muted)
+        self.mic_mode_button.clicked.connect(self._show_mic_mode_menu)
         self.stop_listening_button.clicked.connect(self._toggle_listening)
         self.shorter_button.clicked.connect(lambda: self.manual_controller.regenerate("shorter", self.view_model.state.selected_question_id))
         self.longer_button.clicked.connect(lambda: self.manual_controller.regenerate("longer", self.view_model.state.selected_question_id))
@@ -763,8 +847,182 @@ class OverlayWindow(QMainWindow):
     def request_start(self) -> None:
         if not self.finish_notes_card():
             return
-        self.runtime.start_listening()
+        self._session_transcript_folder = self.start_transcript_folder.text()
+        self.runtime.start_listening(
+            transcript_enabled=self.save_transcript_checkbox.isChecked(),
+            transcript_folder=self._session_transcript_folder,
+            mic_mode=self._session_mic_mode,
+        )
         self._start_timeout_timer.start()
+
+    def _start_mic_mode_changed(self, index: int) -> None:
+        mode = self.mic_mode_selector.itemData(index)
+        if mode == "always" and not self._confirm_always_on():
+            self.mic_mode_selector.setCurrentIndex(
+                self.mic_mode_selector.findData("hold")
+            )
+            mode = "hold"
+        self._session_mic_mode = mode
+
+    def _confirm_always_on(self) -> bool:
+        if self._always_on_warning_shown:
+            return True
+        choice = QMessageBox.information(
+            self,
+            "Use a headset",
+            "Use a headset, or other people's voices may be recorded as yours.",
+            QMessageBox.StandardButton.Ok
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Ok,
+        )
+        if choice != QMessageBox.StandardButton.Ok:
+            return False
+        self._always_on_warning_shown = True
+        acknowledge = getattr(
+            self.store, "acknowledge_mic_warning", None
+        )
+        if acknowledge is not None:
+            try:
+                acknowledge()
+            except OSError:
+                self.runtime.event_bus.publish(
+                    ErrorEvent(
+                        "ui-settings",
+                        "The headset warning could not be remembered.",
+                        True,
+                    )
+                )
+        return True
+
+    def _toggle_mic_muted(self) -> None:
+        self._run_future(
+            self.runtime.toggle_mic_muted(),
+            no_result="The microphone state could not be changed.",
+        )
+
+    def _show_mic_mode_menu(self) -> None:
+        menu = QMenu(self)
+        hold = menu.addAction("○ Hold to talk")
+        always = menu.addAction("○ Always on")
+        hold.setCheckable(True)
+        always.setCheckable(True)
+        hold.setChecked(self.view_model.state.mic_mode == "hold")
+        always.setChecked(self.view_model.state.mic_mode == "always")
+        always.setEnabled(always_on_mic_available())
+        hold.triggered.connect(
+            lambda _checked=False: self._set_active_mic_mode("hold")
+        )
+        always.triggered.connect(
+            lambda _checked=False: self._set_active_mic_mode("always")
+        )
+        menu.exec(
+            self.mic_mode_button.mapToGlobal(
+                self.mic_mode_button.rect().bottomLeft()
+            )
+        )
+
+    def _set_active_mic_mode(self, mode: str) -> None:
+        if mode == "always" and not self._confirm_always_on():
+            return
+        self._session_mic_mode = mode
+        self._run_future(
+            self.runtime.set_mic_mode(mode),
+            no_result="The microphone mode could not be changed.",
+        )
+
+    def _transcript_save_button_clicked(self) -> None:
+        state = self.view_model.state
+        if state.transcript_state == "off":
+            self._run_future(
+                self.runtime.set_transcript_enabled(
+                    True,
+                    self._session_transcript_folder,
+                ),
+                no_result="The transcript could not be saved.",
+            )
+            return
+        menu = QMenu(self)
+        if state.transcript_state == "error":
+            menu.addAction("Retry", self._retry_transcript)
+            menu.addAction(
+                "Choose folder…",
+                self._choose_active_transcript_folder,
+            )
+        else:
+            open_file = menu.addAction("Open file", self._open_transcript_file)
+            open_folder = menu.addAction(
+                "Open folder",
+                self._open_transcript_folder,
+            )
+            open_file.setEnabled(bool(state.transcript_path))
+            open_folder.setEnabled(bool(state.transcript_path))
+            menu.addAction("Stop saving", self._stop_transcript)
+        menu.exec(
+            self.transcript_save_button.mapToGlobal(
+                self.transcript_save_button.rect().bottomLeft()
+            )
+        )
+
+    def _retry_transcript(self) -> None:
+        self._run_future(
+            self.runtime.retry_transcript(),
+            no_result="The transcript could not be retried.",
+        )
+
+    def _stop_transcript(self) -> None:
+        self._run_future(
+            self.runtime.set_transcript_enabled(False),
+            no_result="Transcript saving could not be stopped.",
+        )
+
+    def _choose_start_transcript_folder(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Choose transcript folder",
+            self._session_transcript_folder,
+        )
+        if selected:
+            self._set_session_transcript_folder(selected)
+
+    def _choose_active_transcript_folder(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Choose transcript folder",
+            self._session_transcript_folder,
+        )
+        if selected:
+            self._set_session_transcript_folder(selected)
+            self._run_future(
+                self.runtime.set_transcript_enabled(True, selected),
+                no_result="The transcript folder could not be changed.",
+            )
+
+    def _set_session_transcript_folder(self, folder: str) -> None:
+        self._session_transcript_folder = folder
+        self.start_transcript_folder.setText(folder)
+        self.start_transcript_folder.setToolTip(folder)
+
+    def _open_transcript_file(self) -> None:
+        path = self.view_model.state.transcript_path
+        if path and os.path.isfile(path):
+            self._startfile(path)
+
+    def _open_transcript_folder(self) -> None:
+        path = self.view_model.state.transcript_path
+        if path and os.path.isdir(os.path.dirname(path)):
+            self._startfile(os.path.dirname(path))
+
+    def _startfile(self, path: str) -> None:
+        try:
+            os.startfile(path)
+        except OSError as error:
+            self.runtime.event_bus.publish(
+                ErrorEvent(
+                    "ui-command",
+                    f"Could not open {path} ({type(error).__name__}).",
+                    True,
+                )
+            )
 
     def _start_voice(self) -> None:
         start_voice = getattr(self.runtime, "start_voice", None)
@@ -969,6 +1227,25 @@ class OverlayWindow(QMainWindow):
         self.language.blockSignals(False)
         self.input_language.setCurrentText(self._default_typed_language())
         self._apply_language_mode()
+        if self.view_model.state.session_state in {"idle", "error"}:
+            self.save_transcript_checkbox.setChecked(
+                config.transcript.save_by_default
+            )
+            self._set_session_transcript_folder(
+                config.transcript.folder or str(default_transcript_folder())
+            )
+            self._session_mic_mode = (
+                config.voice.mode if always_on_mic_available() else "hold"
+            )
+            self.mic_mode_selector.blockSignals(True)
+            self.mic_mode_selector.setCurrentIndex(
+                self.mic_mode_selector.findData(
+                    config.voice.mode
+                    if always_on_mic_available()
+                    else "hold"
+                )
+            )
+            self.mic_mode_selector.blockSignals(False)
         self.on_settings_saved(config, previous)
         self._render()
 
@@ -1043,6 +1320,8 @@ class OverlayWindow(QMainWindow):
             text = "Transcribing your reply…"
         elif state.voice_notice:
             text = state.voice_notice
+        elif state.mic_notice:
+            text = state.mic_notice
         self.partial_label.setText(text)
         self.partial_label.setVisible(bool(text))
 
@@ -1124,11 +1403,35 @@ class OverlayWindow(QMainWindow):
         if event.component == "session" and event.state == "starting":
             self._session_clock_start = datetime.now().astimezone()
             self.heard.set_clock_start(self._session_clock_start)
+            self.view_model.state.mic_mode = self._session_mic_mode
+            self.view_model.state.mic_state = (
+                "muted" if self._session_mic_mode == "always" else "muted"
+            )
         if (
             event.component == "session"
             and event.state in {"listening", "idle", "error"}
         ):
             self._start_timeout_timer.stop()
+        if event.component == "session" and event.state == "idle":
+            self.save_transcript_checkbox.setChecked(
+                self.config.transcript.save_by_default
+            )
+            self._set_session_transcript_folder(
+                self.config.transcript.folder
+                or str(default_transcript_folder())
+            )
+            self._session_mic_mode = (
+                self.config.voice.mode if always_on_mic_available() else "hold"
+            )
+            self.mic_mode_selector.blockSignals(True)
+            self.mic_mode_selector.setCurrentIndex(
+                self.mic_mode_selector.findData(
+                    self.config.voice.mode
+                    if always_on_mic_available()
+                    else "hold"
+                )
+            )
+            self.mic_mode_selector.blockSignals(False)
         self.view_model.apply(event, active_backend=backend)
         self._render()
 
@@ -1360,6 +1663,27 @@ class OverlayWindow(QMainWindow):
         self.banner.setToolTip(state.banner_tooltip)
         visible = bool(banner) and banner != self._dismissed_banner_text
         self.banner_container.setVisible(visible)
+        active = state.session_state in {"listening", "paused"}
+        busy = state.session_state in {"starting", "stopping"}
+        self.start_transcript_panel.setVisible(not active and not busy)
+        self.transcript_save_button.setVisible(active)
+        self.transcript_save_button.setText(
+            "Not saved ▾"
+            if state.transcript_state == "error"
+            else "Saving ▾"
+            if state.transcript_state == "saving"
+            else "Save"
+        )
+        self.transcript_save_button.setProperty(
+            "transcript_error",
+            state.transcript_state == "error",
+        )
+        self.transcript_save_button.style().unpolish(
+            self.transcript_save_button
+        )
+        self.transcript_save_button.style().polish(
+            self.transcript_save_button
+        )
         rows = self.view_model.turn_list.rows
         turns_key = tuple(
             (
@@ -1398,7 +1722,6 @@ class OverlayWindow(QMainWindow):
             and bool(self.selection_state.get().text.strip())
         )
         self.ask_selection_button.setEnabled(state.llm_enabled)
-        busy = state.session_state in {"starting", "stopping"}
         self.language.setEnabled(
             not busy and not self.config.stt.auto_detect_language
         )

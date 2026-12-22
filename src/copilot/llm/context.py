@@ -24,7 +24,7 @@ class ConversationContext:
             raise ValueError("max_chars must be positive")
         self.max_turns = max_turns
         self.max_chars = max_chars
-        self._turns: deque[ContextTurn] = deque(maxlen=max_turns + 1)
+        self._turns: deque[ContextTurn] = deque(maxlen=max_turns * 8 + 1)
 
     def add_turn(
         self,
@@ -46,17 +46,35 @@ class ConversationContext:
     def history_before(
         self,
         turn_id: int,
+        exclude_turn_ids: tuple[int, ...] = (),
         limit: int | None = None,
     ) -> tuple[ContextTurn, ...]:
         if limit is not None and limit < 0:
             raise ValueError("limit must be non-negative")
         selected = sorted(
-            (turn for turn in self._turns if turn.turn_id < turn_id),
+            (
+                turn
+                for turn in self._turns
+                if turn.turn_id < turn_id
+                and turn.turn_id not in exclude_turn_ids
+            ),
             key=lambda turn: turn.turn_id,
         )
-        selected = selected[-(self.max_turns if limit is None else limit) :] if (
-            self.max_turns if limit is None else limit
-        ) else []
+        joined: list[ContextTurn] = []
+        for turn in selected:
+            if joined and joined[-1].speaker == turn.speaker == "ME":
+                previous = joined[-1]
+                joined[-1] = ContextTurn(
+                    previous.turn_id,
+                    "ME",
+                    f"{previous.text} {turn.text}",
+                    previous.t_start,
+                    turn.t_end,
+                )
+            else:
+                joined.append(turn)
+        count = self.max_turns if limit is None else limit
+        selected = joined[-count:] if count else []
         while selected and len(self.render(selected)) > self.max_chars:
             selected.pop(0)
         return tuple(selected)

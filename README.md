@@ -9,9 +9,11 @@ questions, and shows concise Claude answers in an always-on-top overlay.
 Capture and transcription are participant-sensitive. Obtain all required consent
 and follow meeting-platform rules and local law. The app can send cloud audio to
 Deepgram and answers/context to Anthropic. Push-to-talk microphone clips are
-also sent to Deepgram when that backend is active. Transcript text is never written to
-session logs unless **Save transcript log** is enabled. Session notes and document
-contents are never written to session log files.
+also sent to Deepgram when that backend is active. The diagnostic session log
+can include selected transcript events when **Save transcript text** is enabled,
+but it is not a complete conversation archive. Use **Save transcript to file**
+for the complete, readable transcript. Session notes and document contents are
+never written to session log files.
 
 ## Portable Windows release
 
@@ -88,6 +90,12 @@ python -m copilot --overlay
 5. Use Shorter, Longer, Regenerate, Copy or Stop as needed.
 6. Stop listening when the call ends.
 
+The **My microphone** selector defaults to **Hold to talk**. **Always on**
+captures phrases automatically with a headset, and the footer microphone
+toggles mute. Pausing releases the microphone; resuming restores its previous
+state. The footer arrow switches modes for the current session. The first use
+shows a headset/privacy warning because echo cancellation is not provided.
+
 Default hotkeys are documented in Settings and in the keyboard-shortcuts menu.
 
 ## Settings and configuration
@@ -112,9 +120,18 @@ uncertain or unsupported detections.
 allow_transcript_logging = false
 keep_sessions = 30
 
+[transcript]
+save_by_default = false
+folder = "" # Defaults to Documents\Meeting Copilot\Transcripts
+
 [performance]
 process_priority = "below_normal"
 ```
+
+Transcript files are UTF-8 text with both remote and microphone turns, and are
+independent of session-log logging and retention. Files are created only when
+the first line is available, are never auto-deleted, and can be enabled from
+the Start screen or the **Heard** header during a call.
 
 ## Logs and data
 
@@ -127,8 +144,9 @@ Use **Open logs folder** from the overlay menu or export a log:
 python tools/export_session.py "C:\path\to\session.jsonl"
 ```
 
-Text is excluded by default. Timings and operational status are always recorded.
-The app retains the most recent configured number of session logs.
+Diagnostic session logs exclude text by default. Timings and operational status
+are always recorded. The app retains the most recent configured number of
+session logs; separately saved transcript files are not part of that retention.
 
 ## Troubleshooting
 

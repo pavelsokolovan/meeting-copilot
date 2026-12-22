@@ -136,3 +136,18 @@ def test_mic_stays_in_first_footer_row_when_compact():
 
     assert footer.row.indexOf(footer.mic_button) >= 0
     assert footer.compact_row.indexOf(footer.mic_button) == -1
+
+
+def test_always_on_button_toggles_instead_of_holding():
+    button = HoldButton()
+    toggles = []
+    holds = []
+    button.toggle_requested.connect(lambda: toggles.append(True))
+    button.hold_started.connect(lambda: holds.append(True))
+    button.set_mic_mode("always", "on")
+    button.mousePressEvent(Event())
+    button.mouseReleaseEvent(Event())
+
+    assert toggles == [True]
+    assert holds == []
+    assert button.text() == "🎙 On"

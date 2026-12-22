@@ -422,6 +422,61 @@ M12:
     failed_tests: 0
     skipped_tests: 1
     xfailed_tests: 2
+M15:
+  metadata:
+    generated: "2026-12-22"
+    source_tasks: "doc/spec/M15-always-on-mic.md"
+    last_updated: "2026-12-22"
+  summary:
+    total_tasks: 6
+    completed_tasks: 6
+    in_progress_tasks: 0
+    pending_tasks: 0
+    blocked_tasks: 0
+    completion_percentage: 100.0
+  tasks:
+    - task_id: "M15.1"
+      description: "Capture microphone phrases with VAD and serialize clip transcription."
+      status: "completed"
+      files: ["src/copilot/mic_stream.py"]
+    - task_id: "M15.2"
+      description: "Commit ME turns without flushing remote pending speech."
+      status: "completed"
+      files: ["src/copilot/detect/pipeline.py"]
+    - task_id: "M15.3"
+      description: "Wire microphone mode, mute, pause, resume and shutdown lifecycle."
+      status: "completed"
+      files: ["src/copilot/session.py", "src/copilot/runtime.py"]
+    - task_id: "M15.4"
+      description: "Add Start-screen, Settings and footer microphone controls."
+      status: "completed"
+      files: ["src/copilot/ui/overlay.py", "src/copilot/ui/footer.py", "src/copilot/ui/settings_dialog.py", "src/copilot/ui/viewmodel.py"]
+    - task_id: "M15.5"
+      description: "Compact consecutive ME turns for LLM context."
+      status: "completed"
+      files: ["src/copilot/llm/context.py", "src/copilot/llm/service.py"]
+    - task_id: "M15.6"
+      description: "Add M15 lifecycle, failure, ordering and UI regression coverage."
+      status: "completed"
+      files: ["tests/test_mic_stream.py", "tests/llm/test_context.py", "tests/detect/test_pipeline.py", "tests/ui/test_push_to_talk.py"]
+  traceability_chain:
+    - chain_id: "TRACE-M15"
+      requirement: "M15 Always-on microphone"
+      plan_phase: "Implementation"
+      plan_item: "M15 behaviour, implementation, limits, config and tests"
+      tasks: ["M15.1", "M15.2", "M15.3", "M15.4", "M15.5", "M15.6"]
+      status: "complete"
+  validation:
+    passed: true
+    errors: []
+    warnings:
+      - "Real 30-minute headset call and CPU/usage acceptance remain manual."
+    blocking_issues: []
+    command: "python -m pytest -q"
+    passed_tests: 506
+    failed_tests: 0
+    skipped_tests: 1
+    xfailed_tests: 2
 M13:
   metadata:
     generated: "2026-12-18"
@@ -480,3 +535,54 @@ M13:
     unpacked_mb: 196.3
     zip_mb: 83.9
     packaged_selftest_failures: 0
+M14:
+  metadata:
+    generated: "2026-12-22"
+    source_tasks: "doc/spec/M14-transcript-file.md"
+    last_updated: "2026-12-22"
+  summary:
+    total_tasks: 5
+    completed_tasks: 5
+    in_progress_tasks: 0
+    pending_tasks: 0
+    blocked_tasks: 0
+    completion_percentage: 100.0
+  tasks:
+    - task_id: "M14.1"
+      description: "Implement asynchronous complete transcript file recording."
+      status: "completed"
+      files: ["src/copilot/transcript.py"]
+    - task_id: "M14.2"
+      description: "Wire transcript lifecycle, enable and retry into sessions."
+      status: "completed"
+      files: ["src/copilot/session.py", "src/copilot/runtime.py"]
+    - task_id: "M14.3"
+      description: "Add Start-screen, Heard and error-state transcript controls."
+      status: "completed"
+      files: ["src/copilot/ui/overlay.py", "src/copilot/ui/viewmodel.py", "src/copilot/ui/styles.py"]
+    - task_id: "M14.4"
+      description: "Add transcript configuration and persisted Settings controls."
+      status: "completed"
+      files: ["config.toml", "src/copilot/config.py", "src/copilot/user_settings.py", "src/copilot/ui/settings_dialog.py"]
+    - task_id: "M14.5"
+      description: "Document behavior and verify file-format and recovery cases."
+      status: "completed"
+      files: ["README.md", "tests/test_transcript.py", "tests/test_config.py", "tests/test_user_settings.py", "tests/ui/test_viewmodel.py"]
+  traceability_chain:
+    - chain_id: "TRACE-M14"
+      requirement: "M14 Save the transcript to a text file"
+      plan_phase: "Implementation"
+      plan_item: "M14 behaviour, implementation, file, settings and tests"
+      tasks: ["M14.1", "M14.2", "M14.3", "M14.4", "M14.5"]
+      status: "complete"
+  validation:
+    passed: true
+    errors: []
+    warnings:
+      - "Live participant-consented call acceptance remains manual."
+    blocking_issues: []
+    command: "python -m pytest -q"
+    passed_tests: 496
+    failed_tests: 0
+    skipped_tests: 1
+    xfailed_tests: 2

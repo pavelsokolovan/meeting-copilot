@@ -54,6 +54,9 @@ def test_valid_config_loads(tmp_path):
     assert config.voice.max_record_s == 60
     assert config.voice.min_record_s == 0.3
     assert config.voice.tail_ms == 300
+    assert config.voice.mode == "hold"
+    assert config.voice.vad_silence_ms == 700
+    assert config.voice.max_phrase_s == 15
     assert config.stt.language == "pl"
     assert config.stt.auto_detect_language is True
     assert config.llm.mode == "sales"
@@ -66,6 +69,13 @@ def test_voice_defaults_keep_old_config_valid(tmp_path):
         "max_record_s": 60,
         "min_record_s": 0.3,
         "tail_ms": 300,
+        "mode": "hold",
+        "vad_silence_ms": 700,
+        "max_phrase_s": 15,
+    }
+    assert config.transcript.model_dump() == {
+        "save_by_default": False,
+        "folder": "",
     }
 
 
