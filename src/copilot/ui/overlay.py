@@ -707,7 +707,7 @@ class OverlayWindow(QMainWindow):
         self.mic_button.hold_started.connect(self._start_voice)
         self.mic_button.hold_ended.connect(self._stop_voice)
         self.mic_button.toggle_requested.connect(self._toggle_mic_muted)
-        self.mic_mode_button.clicked.connect(self._show_mic_mode_menu)
+        self.mic_button.mode_menu_requested.connect(self._show_mic_mode_menu)
         self.stop_listening_button.clicked.connect(self._toggle_listening)
         self.shorter_button.clicked.connect(lambda: self.manual_controller.regenerate("shorter", self.view_model.state.selected_question_id))
         self.longer_button.clicked.connect(lambda: self.manual_controller.regenerate("longer", self.view_model.state.selected_question_id))

@@ -53,6 +53,21 @@ def test_hold_button_does_not_end_when_pointer_slides_off():
     assert ends == [True, True]
 
 
+def test_mic_mode_menu_is_part_of_one_button():
+    footer = OverlayFooter()
+    footer.set_state(
+        SimpleNamespace(
+            session_state="listening",
+            voice_state="idle",
+            llm_enabled=True,
+        )
+    )
+
+    assert footer.mic_mode_button is footer.mic_button
+    assert footer.row.indexOf(footer.mic_button) >= 0
+    assert footer.findChildren(HoldButton) == [footer.mic_button]
+
+
 def test_hold_button_paints_rounded_bottom_idle_and_recording():
     QApplication.instance().setStyleSheet(APP_STYLE)
     footer = OverlayFooter()
@@ -150,4 +165,5 @@ def test_always_on_button_toggles_instead_of_holding():
 
     assert toggles == [True]
     assert holds == []
-    assert button.text() == "🎙 On"
+    assert button.text() == ""
+    assert button.accessibleName() == "Microphone on — click to mute"

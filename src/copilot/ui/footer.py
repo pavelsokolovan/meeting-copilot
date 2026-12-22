@@ -51,6 +51,7 @@ class HoldButton(QPushButton):
     hold_started = Signal()
     hold_ended = Signal()
     toggle_requested = Signal()
+    mode_menu_requested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__("", parent)
@@ -59,6 +60,7 @@ class HoldButton(QPushButton):
         self._voice_state = "idle"
         self._mic_mode = "hold"
         self._mic_state = "muted"
+        self._mode_press = False
         self._started_at = 0.0
         self.setFixedHeight(36)
         self.setFlat(True)
@@ -99,20 +101,18 @@ class HoldButton(QPushButton):
     def set_mic_mode(self, mode: str, state: str) -> None:
         self._mic_mode = mode
         self._mic_state = state
+        self.setText("")
         if mode == "always":
-            self.setText(
-                "🎙 On"
-                if state == "on"
-                else "🎙 Unavailable"
-                if state == "unavailable"
-                else "🎙 Muted"
-            )
-            self.setAccessibleName(
-                "Mute microphone" if state == "on" else "Unmute microphone"
-            )
-            self.setToolTip(self.accessibleName())
+            if state == "on":
+                self.setAccessibleName("Microphone on — click to mute")
+                self.setToolTip("Microphone on — click to mute")
+            elif state == "unavailable":
+                self.setAccessibleName("Microphone unavailable")
+                self.setToolTip("Microphone unavailable")
+            else:
+                self.setAccessibleName("Microphone muted — click to unmute")
+                self.setToolTip("Microphone muted — click to unmute")
         else:
-            self.setText("")
             self.setAccessibleName("Hold to record your reply")
             self.setToolTip("Hold to record your reply")
         self.setProperty("recording", "true" if mode == "always" and state == "on" else "false")
@@ -121,6 +121,13 @@ class HoldButton(QPushButton):
         self.update()
 
     def mousePressEvent(self, event) -> None:
+        self._mode_press = (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._event_in_mode_area(event)
+        )
+        if self._mode_press:
+            self.setDown(True)
+            return
         if (
             event.button() == Qt.MouseButton.LeftButton
             and self._mic_mode == "hold"
@@ -135,6 +142,12 @@ class HoldButton(QPushButton):
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._mode_press or self._event_in_mode_area(event):
+            self._mode_press = False
+            self.setDown(False)
+            if self.isEnabled():
+                self.mode_menu_requested.emit()
             return
         if self._mic_mode == "always":
             self.setDown(False)
@@ -200,6 +213,20 @@ class HoldButton(QPushButton):
         painter.drawRoundedRect(center_x - 4, center_y - 8, 8, 13, 4, 4)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(self._microphone_arc(center_x, center_y))
+        arrow_x = self.width() - 14
+        path = QPainterPath()
+        path.moveTo(arrow_x - 4, center_y - 2)
+        path.lineTo(arrow_x, center_y + 2)
+        path.lineTo(arrow_x + 4, center_y - 2)
+        painter.setPen(QColor(foreground))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+    def _event_in_mode_area(self, event) -> bool:
+        position = getattr(event, "position", None)
+        if position is None:
+            return False
+        return position().x() >= self.width() - 28
 
     @staticmethod
     def _microphone_arc(center_x: float, center_y: float) -> QPainterPath:
@@ -240,11 +267,8 @@ class OverlayFooter(QFrame):
         self.start_button = QPushButton("Start listening")
         self.start_button.setObjectName("primaryButton")
         self.mic_button = HoldButton()
-        self.mic_button.setFixedWidth(68)
-        self.mic_mode_button = QPushButton("▾")
-        self.mic_mode_button.setAccessibleName("Microphone mode")
-        self.mic_mode_button.setToolTip("Microphone mode")
-        self.mic_mode_button.setFixedWidth(28)
+        self.mic_button.setFixedWidth(96)
+        self.mic_mode_button = self.mic_button
         self.pause_button = PauseButton()
         self.pause_button.setAccessibleName("Pause")
         self.pause_button.setToolTip("Pause")
@@ -257,7 +281,6 @@ class OverlayFooter(QFrame):
             self.type_button,
             self.start_button,
             self.mic_button,
-            self.mic_mode_button,
             self.pause_button,
             self.stop_listening_button,
         ):
@@ -268,7 +291,6 @@ class OverlayFooter(QFrame):
         self.row.addWidget(self.start_button, 3)
         self.row.addWidget(self.type_button, 2)
         self.row.addWidget(self.mic_button, 0)
-        self.row.addWidget(self.mic_mode_button, 0)
         self.row.addWidget(self.pause_button, 1)
         self.row.addWidget(self.stop_listening_button, 2)
         root.addLayout(self.row)
@@ -339,8 +361,10 @@ class OverlayFooter(QFrame):
         mic_state = getattr(state, "mic_state", "muted")
         self.mic_button.set_mic_mode(mic_mode, mic_state)
         self.mic_button.set_voice_state(getattr(state, "voice_state", "idle"))
-        self.mic_mode_button.setVisible(listening)
-        self.mic_mode_button.setEnabled(not busy)
+        self.mic_button.setVisible(listening)
+        self.mic_button.setEnabled(
+            listening and getattr(state, "mic_state", "muted") != "unavailable"
+        )
         if idle or error:
             self.ask_last_button.hide()
             self.last_two_button.hide()
@@ -348,7 +372,6 @@ class OverlayFooter(QFrame):
             self.pause_button.hide()
             self.stop_listening_button.hide()
             self.mic_button.hide()
-            self.mic_mode_button.hide()
         llm_enabled = state.llm_enabled
         for button in (self.ask_last_button, self.last_two_button, self.last_three_button):
             button.setEnabled(llm_enabled)
